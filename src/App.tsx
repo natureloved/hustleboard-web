@@ -203,9 +203,28 @@ export default function App() {
       );
       if (tab) tab.location.href = result.whatsappUrl;
       else window.location.href = result.whatsappUrl;
+      // The handshake code is born at chat time and saved in this browser.
+      // After the job, the buyer hands it to the seller to confirm.
+      try {
+        const hs = await api.handshake(listing.id);
+        localStorage.setItem("hb-handshakes", JSON.stringify({ ...storedCodes(), [listing.id]: hs.code }));
+        setHandshake({ listingId: listing.id, code: hs.code, status: hs.status });
+      } catch { /* chat still worked; code can be made later via Job done */ }
     } catch {
       tab?.close();
       setError("Could not reach the seller right now. Try again in a moment.");
+    }
+  }
+
+  async function copyEditLink(listing: Listing) {
+    const token = manageTokens()[listing.id];
+    if (!token) return;
+    const url = `${window.location.origin}${window.location.pathname}?manage=${listing.id}&token=${token}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setNotice("Private edit link copied. Keep it secret, anyone with it can edit this gig.");
+    } catch {
+      setError("Could not copy. Your edit access is saved in this browser.");
     }
   }
 
@@ -257,8 +276,17 @@ export default function App() {
   }
 
   async function startHandshake(listing: Listing) {
+    const stored = storedCodes()[listing.id];
+    if (stored) {
+      try {
+        const status = await api.handshakeStatus(stored);
+        setHandshake({ listingId: listing.id, code: stored, status: status.status });
+        return;
+      } catch { /* stale code, make a fresh one below */ }
+    }
     try {
       const result = await api.handshake(listing.id);
+      localStorage.setItem("hb-handshakes", JSON.stringify({ ...storedCodes(), [listing.id]: result.code }));
       setHandshake({ listingId: listing.id, code: result.code, status: result.status });
     } catch {
       setError("Could not create a handshake code right now.");
@@ -339,6 +367,27 @@ export default function App() {
       setError(err instanceof Error ? err.message : "Could not remove that listing.");
     }
   }
+
+  // Private edit link: ?manage=<id>&token=<token> saves the token to this
+  // browser, then cleans the URL so the secret does not sit in history.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const manageId = params.get("manage");
+    const token = params.get("token");
+    if (manageId && token) {
+      saveToken(manageId, token);
+      setNotice("Edit access saved on this browser. You can edit or delete that gig here.");
+      params.delete("manage");
+      params.delete("token");
+      const query = params.toString();
+      window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}#board`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const storedCodes = (): Record<string, string> => {
+    try { return JSON.parse(localStorage.getItem("hb-handshakes") ?? "{}"); } catch { return {}; }
+  };
 
   // Deep link: ?gig=<id> scrolls to and highlights that listing.
   useEffect(() => {
@@ -692,6 +741,7 @@ export default function App() {
               {manageTokens()[l.id] && (
                 <>
                   <button className="quiet" onClick={() => startEdit(l)}>Edit</button>
+                  <button className="quiet" onClick={() => copyEditLink(l)}>Copy edit link</button>
                   <button className="danger" onClick={() => remove(l)}>Delete</button>
                 </>
               )}
@@ -716,7 +766,7 @@ export default function App() {
                   <>
                     <p className="report-title">Give {l.seller} this code</p>
                     <p className="handshake-code">{handshake.code}</p>
-                    <p>They enter it on their gig to confirm the job. Then you can review.</p>
+                    <p>Saved in this browser. When the job is done, give it to the seller to enter. Then you can review.</p>
                     <button className="primary" onClick={checkHandshake}>They entered it, check</button>
                   </>
                 )}
