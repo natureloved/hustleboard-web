@@ -580,8 +580,9 @@ export default function App() {
                 </span>
               </h1>
               <p className="hero-sub">
-                The ACU noticeboard, rebuilt for your phone. Honest naira prices,
-                straight to WhatsApp. No middleman, no commission.
+                Real ACU students, real prices in naira. Find who can do it,
+                chat on WhatsApp, and agree directly. No commission, and
+                numbers stay hidden until you tap.
               </p>
               <div className="hero-ctas">
                 <a className="primary cta-link" href="#/board">Browse the board</a>
