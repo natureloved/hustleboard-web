@@ -580,9 +580,8 @@ export default function App() {
                 </span>
               </h1>
               <p className="hero-sub">
-                Real ACU students, real prices in naira. Find who can do it,
-                chat on WhatsApp, and agree directly. No commission, and
-                numbers stay hidden until you tap.
+                Find who can do it, chat on WhatsApp, and agree directly.
+                No commission, and numbers stay hidden until you tap.
               </p>
               <div className="hero-ctas">
                 <a className="primary cta-link" href="#/board">Browse the board</a>
