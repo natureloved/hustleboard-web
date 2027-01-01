@@ -116,6 +116,7 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [adminKey, setAdminKey] = useState("");
   const [user, setUser] = useState<SellerUser | null>(null);
+  const [myIds, setMyIds] = useState<string[]>([]);
   const googleBtnRef = useRef<HTMLDivElement>(null);
 
   // Restore seller session, and claim any gigs this browser holds tokens for.
@@ -123,6 +124,7 @@ export default function App() {
     if (!sessionToken()) return;
     api.me().then(async (me) => {
       setUser(me.user);
+      setMyIds(me.myListings);
       for (const [id, token] of Object.entries(manageTokens())) {
         if (!me.myListings.includes(id)) await api.claim(id, token).catch(() => {});
       }
@@ -133,6 +135,7 @@ export default function App() {
   const signOut = () => {
     localStorage.removeItem("hb-session");
     setUser(null);
+    setMyIds([]);
     setNotice("Signed out. Your gigs stay on the board.");
   };
 
@@ -158,6 +161,7 @@ export default function App() {
             const result = await api.googleSignIn(response.credential);
             localStorage.setItem("hb-session", result.token);
             setUser(result.user);
+            api.me().then((me) => setMyIds(me.myListings)).catch(() => {});
             for (const [id, token] of Object.entries(manageTokens())) {
               await api.claim(id, token).catch(() => {});
             }
@@ -184,12 +188,13 @@ export default function App() {
   const [tab, setTab] = useState<"gigs" | "needs">("gigs");
   // Two pages, hash-routed so Vercel needs no rewrites:
   // #/ is the homepage, #/board is the dashboard.
-  const [route, setRoute] = useState<"home" | "board">(
-    window.location.hash.startsWith("#/board") ? "board" : "home",
-  );
+  const routeFromHash = (): "home" | "board" | "me" =>
+    window.location.hash.startsWith("#/board") ? "board"
+    : window.location.hash.startsWith("#/me") ? "me" : "home";
+  const [route, setRoute] = useState<"home" | "board" | "me">(routeFromHash());
   useEffect(() => {
     const onHash = () => {
-      setRoute(window.location.hash.startsWith("#/board") ? "board" : "home");
+      setRoute(routeFromHash());
       window.scrollTo({ top: 0 });
     };
     window.addEventListener("hashchange", onHash);
@@ -624,6 +629,7 @@ export default function App() {
           <div className="nav-links">
             <a href="#/" aria-current={route === "home" ? "page" : undefined}>Home</a>
             <a href="#/board" aria-current={route === "board" ? "page" : undefined}>The board</a>
+            {user && <a href="#/me" aria-current={route === "me" ? "page" : undefined}>My gigs</a>}
           </div>
           {apiState !== "online" && (
             <div className={`api-pill ${apiState}`}>
@@ -948,7 +954,7 @@ export default function App() {
                         </button>
                       </div>
 
-                      {tokens[l.id] && (
+                      {(tokens[l.id] || myIds.includes(l.id)) && (
                         <div className="owner-box">
                           <strong>Your gig</strong>
                           <div className="confirm-row">
@@ -970,7 +976,7 @@ export default function App() {
                         </div>
                       )}
 
-                      {showAdmin && adminKey && !tokens[l.id] && (
+                      {showAdmin && adminKey && !tokens[l.id] && !myIds.includes(l.id) && (
                         <button className="danger" onClick={() => remove(l)}>Remove</button>
                       )}
 
@@ -1108,6 +1114,56 @@ export default function App() {
                 </main>
               </>
             )}
+          </div>
+        </section>
+      )}
+
+      {route === "me" && (
+        <section className="board">
+          <div className="wrap">
+            <div className="board-head">
+              <h2>My gigs</h2>
+              <p>{user ? `Signed in as ${user.email}. Gigs attached to your account, with your badges and reviews.` : "Sign in with Google to see gigs attached to your account."}</p>
+            </div>
+            {user && (() => {
+              const mine = listings.filter((l) => myIds.includes(l.id));
+              const jobs = mine.reduce((sum, l) => sum + l.completedJobs, 0);
+              const asked = mine.reduce((sum, l) => sum + l.interest, 0);
+              return (
+                <>
+                  <div className="my-stats">
+                    <div><strong>{mine.length}</strong><span>gigs live</span></div>
+                    <div><strong>{jobs}</strong><span>jobs done</span></div>
+                    <div><strong>{asked}</strong><span>people asked</span></div>
+                  </div>
+                  {mine.length === 0 ? (
+                    <div className="card empty">
+                      <strong>No gigs attached yet.</strong>
+                      <p>Post a gig while signed in, or open your private edit link once and it attaches automatically.</p>
+                      <button className="primary" onClick={openPost}>Post your gig</button>
+                    </div>
+                  ) : (
+                    <main className="grid">
+                      {mine.map((l) => (
+                        <article key={l.id} className="card listing" data-cat={l.category}>
+                          <div className="listing-top">
+                            <span className="tag">{l.category}</span>
+                            {l.completedJobs > 0 && <span className="badge">✓ {l.completedJobs} done</span>}
+                          </div>
+                          <h3>{l.title}</h3>
+                          <p className="price">{naira(l.price)}</p>
+                          <p className="meta">{l.interest} asked{l.rating !== null ? ` · ★ ${l.rating} (${l.reviewCount})` : ""}</p>
+                          <div className="note-links">
+                            <button onClick={() => showGig(l.id)}>View and manage</button>
+                            <button onClick={() => share(l)}>Share</button>
+                          </div>
+                        </article>
+                      ))}
+                    </main>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </section>
       )}

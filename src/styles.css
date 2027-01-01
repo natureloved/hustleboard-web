@@ -494,3 +494,7 @@ footer { margin-top: 64px; padding: 40px 0 28px; border-top: 1px solid var(--bor
 .user-chip img { width: 26px; height: 26px; border-radius: 50%; }
 .google-btn { display: inline-flex; }
 @media (max-width: 640px) { .user-chip span { display: none; } }
+.my-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 22px 0; }
+.my-stats div { background: var(--surface, #fff); border: 1px solid var(--border, #e2ded0); border-radius: 16px; padding: 18px; text-align: center; }
+.my-stats strong { display: block; font-size: 30px; }
+.my-stats span { color: var(--muted, #5b6b60); font-size: 13.5px; }
