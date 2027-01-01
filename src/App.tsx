@@ -151,7 +151,13 @@ export default function App() {
   const [adminReports, setAdminReports] = useState<
     { id: string; title: string; seller: string; reports: number; reportDetails: { reason: string; at: string }[] }[] | null
   >(null);
-  const [showAdmin, setShowAdmin] = useState(false);
+  // Admin panel is unlisted: it opens only via the #/admin address.
+  const [showAdmin, setShowAdmin] = useState(window.location.hash === "#/admin");
+  useEffect(() => {
+    const onHash = () => setShowAdmin(window.location.hash === "#/admin");
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
   const [form, setForm] = useState(EMPTY_FORM);
 
   // Notes glide to their new place when the filter, search or sort changes.
@@ -1037,8 +1043,32 @@ export default function App() {
       )}
 
       <footer>
-        <p>Frontend on Vercel · Backend in Docker on Render · CORS allows this frontend only</p>
-        <button className="quiet" onClick={() => setShowAdmin((s) => !s)}>Admin</button>
+        <div className="wrap footer-grid">
+          <div>
+            <a className="logo" href="#/" aria-label="HustleBoard, home"><Logo /></a>
+            <p className="footer-tag">
+              Campus gigs by ACU students, for ACU students. Find who can do
+              it, chat on WhatsApp, and agree directly.
+            </p>
+          </div>
+          <nav className="footer-links" aria-label="Footer">
+            <a href="#/">Home</a>
+            <a href="#/board">The board</a>
+            <button className="footer-post" onClick={openPost}>Post your gig</button>
+          </nav>
+          <div className="footer-safety">
+            <strong>Stay safe</strong>
+            <p>
+              Meet in a public place on campus. Pay after delivery where
+              possible. HustleBoard never holds your money, and numbers stay
+              hidden until you tap Chat.
+            </p>
+          </div>
+        </div>
+        <div className="wrap footer-base">
+          <span>© {new Date().getFullYear()} HustleBoard</span>
+          <span>Made for Ajayi Crowther University students</span>
+        </div>
         {showAdmin && (
           <>
             <input
