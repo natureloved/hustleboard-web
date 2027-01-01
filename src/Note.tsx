@@ -49,8 +49,8 @@ export function NoteFace({ listing: l, fair, children }: { listing: NoteListing;
           </>
         )}
       </span>
-      {(l.identityVerified || l.matricOnFile) && (
-        <span className="trust">{l.identityVerified ? "✓ Identity checked" : "Matric on file"}</span>
+      {l.identityVerified && (
+        <span className="trust">✓ Identity checked</span>
       )}
       {children}
     </>
