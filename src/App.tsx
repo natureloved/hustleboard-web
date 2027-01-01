@@ -16,7 +16,6 @@ const VERBS = [
   { verb: "tutor it", category: "Tutoring" },
   { verb: "print it", category: "Typing & Printing" },
   { verb: "shoot it", category: "Photography" },
-  { verb: "cook it", category: "Food" },
 ];
 
 const REPORT_REASONS = [
@@ -214,11 +213,12 @@ export default function App() {
     if (slip && !slipRef.current?.open) slipRef.current?.showModal();
   }, [slip]);
 
-  // Hero: cycle only through verbs that have a gig on the board.
-  const pairs = VERBS.flatMap((v) => {
-    const listing = featured.find((l) => l.category === v.category);
-    return listing ? [{ ...v, listing }] : [];
-  });
+  // Hero: cycle through every verb. When a category has a gig, its note
+  // hangs beside the verb; when it does not, the note invites the first post.
+  const pairs = VERBS.map((v) => ({
+    ...v,
+    listing: featured.find((l) => l.category === v.category) ?? null,
+  }));
   const [turn, setTurn] = useState(0);
   const [paused, setPaused] = useState(false);
   const [hovering, setHovering] = useState(false);
@@ -595,16 +595,30 @@ export default function App() {
             >
               {current ? (
                 <>
-                  <button
-                    key={current.category}
-                    className="note hanging"
-                    data-cat={current.category}
-                    onClick={() => showGig(current.listing.id)}
-                  >
-                    <NoteFace listing={current.listing}>
-                      <span className="see-more">See this gig</span>
-                    </NoteFace>
-                  </button>
+                  {current.listing ? (
+                    <button
+                      key={current.category}
+                      className="note hanging"
+                      data-cat={current.category}
+                      onClick={() => showGig(current.listing!.id)}
+                    >
+                      <NoteFace listing={current.listing}>
+                        <span className="see-more">See this gig</span>
+                      </NoteFace>
+                    </button>
+                  ) : (
+                    <button
+                      key={current.category}
+                      className="note hanging invite"
+                      data-cat={current.category}
+                      onClick={openPost}
+                    >
+                      <span className="tag">{current.category}</span>
+                      <strong>No {current.category} gig yet.</strong>
+                      <span>Be the first name students see here.</span>
+                      <span className="see-more">Post your gig</span>
+                    </button>
+                  )}
                   {!reduced && pairs.length > 1 && (
                     <button className="pause" onClick={() => setPaused((p) => !p)}>
                       {paused ? "Play" : "Pause"}
