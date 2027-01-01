@@ -602,3 +602,8 @@ button, a, .chip { -webkit-tap-highlight-color: transparent; touch-action: manip
   .nav-links a[href="#/board"] { display: none; }
   .google-btn { transform: scale(0.88); transform-origin: right center; }
 }
+
+@media (max-width: 720px) {
+  .hero-ctas { flex-direction: row; gap: 10px; }
+  .hero-ctas a, .hero-ctas button { flex: 1 1 0; font-size: 15px; padding: 0 8px; white-space: nowrap; }
+}
