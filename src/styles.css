@@ -546,3 +546,11 @@ footer .footer-tag { margin-left: 0; text-align: left; }
   .verb-ch, .marquee-track { animation: none; }
   .hero-note .note { transform: none; }
 }
+
+/* Phones keep My gigs reachable */
+@media (max-width: 720px) {
+  .nav-links { display: flex; gap: 12px; }
+  .nav-links a { font-size: 14px; }
+  .nav-links a[href="#/"] { display: none; }
+}
+.my-stats strong { color: #14201a !important; }

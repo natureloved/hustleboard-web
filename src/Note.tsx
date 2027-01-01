@@ -45,7 +45,7 @@ export function NoteFace({ listing: l, fair, children }: { listing: NoteListing;
         {l.interest !== undefined && (
           <>
             {" · "}
-            <span key={l.interest} className="asked">{l.interest} asked</span>
+            {l.interest > 0 && <span key={l.interest} className="asked">{l.interest} asked</span>}
           </>
         )}
       </span>

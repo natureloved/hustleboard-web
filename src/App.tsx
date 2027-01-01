@@ -114,7 +114,7 @@ export default function App() {
   const [sort, setSort] = useState("new");
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [adminKey, setAdminKey] = useState("");
+  const [adminKey, setAdminKey] = useState(() => sessionStorage.getItem("hb-admin") ?? "");
   const [user, setUser] = useState<SellerUser | null>(null);
   const [myIds, setMyIds] = useState<string[]>([]);
   const googleBtnRef = useRef<HTMLDivElement>(null);
@@ -348,7 +348,7 @@ export default function App() {
         const created = await api.create({ ...form, price: Number(form.price) });
         if (created.manageToken) saveToken(created.id, created.manageToken);
         setPinnedId(created.id);
-        setNotice("Pinned. Your gig is live on the board. This browser can edit or delete it anytime.");
+        setNotice("Pinned. Your gig is live on the board. This browser can edit or delete it anytime."); api.me().then((me) => setMyIds(me.myListings)).catch(() => {});
       }
       setForm(EMPTY_FORM);
       setShowForm(false);
@@ -723,6 +723,8 @@ export default function App() {
                         <span className="see-more">See this gig</span>
                       </NoteFace>
                     </button>
+                  ) : apiState !== "online" ? (
+                    <div className="note hanging invite"><strong>Waking the board...</strong><span>Real gigs are loading.</span></div>
                   ) : (
                     <button
                       key={current.category}
@@ -1019,7 +1021,7 @@ export default function App() {
                         </div>
                       )}
 
-                      {showAdmin && adminKey && !tokens[l.id] && !myIds.includes(l.id) && (
+                      {adminKey && !tokens[l.id] && !myIds.includes(l.id) && (
                         <button className="danger" onClick={() => remove(l)}>Remove</button>
                       )}
 
@@ -1169,7 +1171,8 @@ export default function App() {
               <p>{user ? `Signed in as ${user.email}. Gigs attached to your account, with your badges and reviews.` : "Sign in with Google to see gigs attached to your account."}</p>
             </div>
             {user && (() => {
-              const mine = listings.filter((l) => myIds.includes(l.id));
+              const pool = [...featured, ...listings].filter((l, i, a) => a.findIndex((x) => x.id === l.id) === i);
+              const mine = pool.filter((l) => myIds.includes(l.id));
               const jobs = mine.reduce((sum, l) => sum + l.completedJobs, 0);
               const asked = mine.reduce((sum, l) => sum + l.interest, 0);
               return (
@@ -1186,7 +1189,7 @@ export default function App() {
                       <button className="primary" onClick={openPost}>Post your gig</button>
                     </div>
                   ) : (
-                    <main className="grid">
+                    <main className="notes">
                       {mine.map((l) => (
                         <article key={l.id} className="card listing" data-cat={l.category}>
                           <div className="listing-top">
@@ -1195,7 +1198,7 @@ export default function App() {
                           </div>
                           <h3>{l.title}</h3>
                           <p className="price">{naira(l.price)}</p>
-                          <p className="meta">{l.interest} asked{l.rating !== null ? ` · ★ ${l.rating} (${l.reviewCount})` : ""}</p>
+                          <p className="meta">{l.interest > 0 ? `${l.interest} asked` : "New gig"}{l.rating !== null ? ` · ★ ${l.rating} (${l.reviewCount})` : ""}</p>
                           <div className="note-links">
                             <button onClick={() => showGig(l.id)}>View and manage</button>
                             <button onClick={() => share(l)}>Share</button>
@@ -1260,7 +1263,7 @@ export default function App() {
               aria-label="Admin key"
               placeholder="Admin key"
               value={adminKey}
-              onChange={(e) => setAdminKey(e.target.value)}
+              onChange={(e) => { setAdminKey(e.target.value); sessionStorage.setItem("hb-admin", e.target.value); }}
             />
             {adminKey && <button className="quiet" onClick={loadReports}>View reports</button>}
             {adminKey && listings.length > 0 && (
@@ -1268,7 +1271,7 @@ export default function App() {
                 {listings.map((l) => (
                   <article key={l.id}>
                     <strong>{l.title}</strong> by {l.seller}
-                    {l.matricOnFile ? " · matric on file" : " · no matric"}
+                    
                     {l.identityVerified ? " · identity checked" : ""}
                     <div>
                       <button className="quiet" onClick={async () => {

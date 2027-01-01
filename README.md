@@ -11,10 +11,11 @@ frontend only.
 
 ## Stack
 
-React + TypeScript + Vite. The "Backend connected" pill in the header
-proves the cross-origin call to the Render backend works. Sellers'
-phone numbers are never shown on cards; the Chat on WhatsApp button
-asks the backend for the contact link.
+React + TypeScript + Vite. Homepage, board and seller dashboard
+(My gigs) are hash-routed. Sellers sign in with Google; buyers browse
+and chat with no account. Phone numbers are never shown on cards; the
+Chat on WhatsApp tear-off asks the backend for the contact link and a
+handshake code.
 
 ## Run locally
 
