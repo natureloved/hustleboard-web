@@ -524,3 +524,8 @@ button.danger.solid { background: var(--red); border-color: var(--red); color: #
 }
 .admin-reports ul { margin: 8px 0 0; padding-left: 18px; line-height: 1.55; }
 .admin-reports li span { color: var(--muted); font-size: 12px; }
+
+.listing.highlighted {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(15, 122, 61, 0.35), 0 16px 32px rgba(20, 32, 26, 0.12);
+}

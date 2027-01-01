@@ -43,6 +43,7 @@ export default function App() {
   const [reportingId, setReportingId] = useState("");
   const [reportReason, setReportReason] = useState("");
   const [sendingReport, setSendingReport] = useState(false);
+  const [highlightId, setHighlightId] = useState("");
   const [adminReports, setAdminReports] = useState<
     { id: string; title: string; seller: string; reports: number; reportDetails: { reason: string; at: string }[] }[] | null
   >(null);
@@ -170,6 +171,34 @@ export default function App() {
       setNotice("Listing removed.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not remove that listing.");
+    }
+  }
+
+  // Deep link: ?gig=<id> scrolls to and highlights that listing.
+  useEffect(() => {
+    const gig = new URLSearchParams(window.location.search).get("gig");
+    if (!gig || listings.length === 0) return;
+    const el = document.getElementById(`gig-${gig}`);
+    if (el) {
+      setHighlightId(gig);
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      const t = setTimeout(() => setHighlightId(""), 3500);
+      return () => clearTimeout(t);
+    }
+  }, [listings]);
+
+  async function share(listing: Listing) {
+    const url = `${window.location.origin}${window.location.pathname}?gig=${listing.id}`;
+    const text = `${listing.title} - ${naira(listing.price)} on HustleBoard`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "HustleBoard", text, url });
+      } else {
+        await navigator.clipboard.writeText(`${text}\n${url}`);
+        setNotice("Share link copied. Paste it anywhere.");
+      }
+    } catch {
+      // User cancelled the share sheet; nothing to do.
     }
   }
 
@@ -425,7 +454,8 @@ export default function App() {
         {listings.map((l, i) => (
           <article
             key={l.id}
-            className="card listing"
+            id={`gig-${l.id}`}
+            className={highlightId === l.id ? "card listing highlighted" : "card listing"}
             data-cat={l.category}
             style={{ animationDelay: `${Math.min(i, 8) * 60}ms` }}
           >
@@ -444,6 +474,9 @@ export default function App() {
             <div className="actions">
               <button className="primary" onClick={() => contact(l)}>
                 Chat on WhatsApp
+              </button>
+              <button className="quiet" onClick={() => share(l)}>
+                Share
               </button>
               <button
                 className="quiet"
