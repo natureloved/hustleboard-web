@@ -762,17 +762,17 @@ export default function App() {
             <h2>How it works</h2>
             <div className="steps">
               <article>
-                <Mark state="open" size={84} />
+                <div className="step-top"><Mark state="open" size={46} /><span className="step-num">1</span></div>
                 <h3>Post or browse</h3>
                 <p>Sellers pin a gig with a price in naira. Buyers search by skill, category or budget.</p>
               </article>
               <article>
-                <Mark state="near" size={84} />
+                <div className="step-top"><Mark state="near" size={46} /><span className="step-num">2</span></div>
                 <h3>Chat on WhatsApp</h3>
                 <p>Tear off a slip to get the seller's WhatsApp and your own 4-digit handshake code.</p>
               </article>
               <article>
-                <Mark state="locked" size={84} />
+                <div className="step-top"><Mark state="locked" size={46} /><span className="step-num">3</span></div>
                 <h3>Meet, pay, shake on it</h3>
                 <p>Meet in public and pay after delivery where possible. Give the seller your code, then leave a verified review.</p>
               </article>

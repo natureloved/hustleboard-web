@@ -511,3 +511,11 @@ footer { margin-top: 64px; padding: 40px 0 28px; border-top: 1px solid var(--bor
 .board .empty p { margin: 8px 0 18px; color: #cfe0d4; max-width: 46ch; line-height: 1.6; }
 footer .footer-tag { margin-left: 0; text-align: left; }
 .footer-grid > div:first-child { text-align: left; }
+
+/* How it works: compact numbered cards */
+.steps { gap: 18px; margin-top: 30px; }
+.steps article { background: #fffdf6; border: 1px solid var(--border, #e2ded0); border-radius: 18px; padding: 22px; }
+.step-top { display: flex; align-items: flex-start; justify-content: space-between; }
+.step-num { width: 30px; height: 30px; border-radius: 50%; background: var(--sun, #ffc629); color: var(--ink); font-weight: 800; display: grid; place-items: center; font-size: 15px; }
+.steps h3 { margin-top: 16px; font-size: 21px; }
+.steps p { line-height: 1.6; }
