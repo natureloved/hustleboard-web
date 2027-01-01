@@ -498,3 +498,8 @@ footer { margin-top: 64px; padding: 40px 0 28px; border-top: 1px solid var(--bor
 .my-stats div { background: var(--surface, #fff); border: 1px solid var(--border, #e2ded0); border-radius: 16px; padding: 18px; text-align: center; }
 .my-stats strong { display: block; font-size: 30px; }
 .my-stats span { color: var(--muted, #5b6b60); font-size: 13.5px; }
+.prompt-backdrop { position: fixed; inset: 0; background: rgba(11, 32, 22, 0.55); display: grid; place-items: center; z-index: 60; padding: 20px; }
+.prompt-card { background: #fffdf6; border-radius: 20px; padding: 28px; max-width: 380px; width: 100%; text-align: center; box-shadow: 0 24px 60px rgba(0,0,0,0.3); }
+.prompt-card strong { font-size: 22px; display: block; }
+.prompt-card p { color: var(--muted, #5b6b60); line-height: 1.6; }
+.prompt-google { display: flex; justify-content: center; margin: 18px 0 10px; min-height: 44px; }

@@ -118,6 +118,8 @@ export default function App() {
   const [user, setUser] = useState<SellerUser | null>(null);
   const [myIds, setMyIds] = useState<string[]>([]);
   const googleBtnRef = useRef<HTMLDivElement>(null);
+  const promptBtnRef = useRef<HTMLDivElement>(null);
+  const [showSignInPrompt, setShowSignInPrompt] = useState(false);
 
   // Restore seller session, and claim any gigs this browser holds tokens for.
   useEffect(() => {
@@ -165,6 +167,7 @@ export default function App() {
             for (const [id, token] of Object.entries(manageTokens())) {
               await api.claim(id, token).catch(() => {});
             }
+            setShowSignInPrompt(false);
             setNotice(`Welcome, ${result.user.name.split(" ")[0] || "seller"}. Your gigs are attached to your account.`);
             load();
           } catch {
@@ -175,11 +178,16 @@ export default function App() {
       google.accounts.id.renderButton(googleBtnRef.current, {
         theme: "outline", size: "medium", text: "signin_with", shape: "pill",
       });
+      if (promptBtnRef.current) {
+        google.accounts.id.renderButton(promptBtnRef.current, {
+          theme: "filled_green", size: "large", text: "continue_with", shape: "pill", width: 280,
+        });
+      }
     };
     document.head.appendChild(script);
     return () => { script.remove(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user]);
+  }, [user, showSignInPrompt]);
   const [reportingId, setReportingId] = useState("");
   const [reportReason, setReportReason] = useState("");
   const [sendingReport, setSendingReport] = useState(false);
@@ -593,6 +601,10 @@ export default function App() {
   }
 
   const openPost = () => {
+    if (!user) {
+      setShowSignInPrompt(true);
+      return;
+    }
     if (category && !editingId) setForm((f) => ({ ...f, category }));
     setTab("gigs");
     setShowForm(true);
@@ -1166,6 +1178,20 @@ export default function App() {
             })()}
           </div>
         </section>
+      )}
+
+      {showSignInPrompt && !user && (
+        <div className="prompt-backdrop" onClick={() => setShowSignInPrompt(false)}>
+          <div className="prompt-card" role="dialog" aria-modal="true" aria-label="Sign in to post your gig" onClick={(e) => e.stopPropagation()}>
+            <strong>Sign in to post your gig</strong>
+            <p>
+              Sellers sign in with Google so your gigs, badges and reviews
+              stay attached to you. Buyers never need an account.
+            </p>
+            <div ref={promptBtnRef} className="prompt-google" />
+            <button className="quiet" onClick={() => setShowSignInPrompt(false)}>Not now</button>
+          </div>
+        </div>
       )}
 
       <footer>
