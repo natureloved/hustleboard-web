@@ -83,6 +83,20 @@ export default function App() {
   const [highlightId, setHighlightId] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
   const [tab, setTab] = useState<"gigs" | "needs">("gigs");
+  // Two pages, hash-routed so Vercel needs no rewrites:
+  // #/ is the homepage, #/board is the dashboard.
+  const [route, setRoute] = useState<"home" | "board">(
+    window.location.hash.startsWith("#/board") ? "board" : "home",
+  );
+  useEffect(() => {
+    const onHash = () => {
+      setRoute(window.location.hash.startsWith("#/board") ? "board" : "home");
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  const goBoard = () => { window.location.hash = "#/board"; };
   const [requests, setRequests] = useState<GigRequest[]>([]);
   const [showRequestForm, setShowRequestForm] = useState(false);
   const [requestForm, setRequestForm] = useState({ title: "", category: "Hair & Beauty", budget: "", buyer: "", whatsapp: "", hours: "48" });
@@ -393,6 +407,7 @@ export default function App() {
   useEffect(() => {
     const gig = new URLSearchParams(window.location.search).get("gig");
     if (!gig || listings.length === 0) return;
+    if (route !== "board") { goBoard(); return; }
     const el = document.getElementById(`gig-${gig}`);
     if (el) {
       setHighlightId(gig);
@@ -400,7 +415,8 @@ export default function App() {
       const t = setTimeout(() => setHighlightId(""), 3500);
       return () => clearTimeout(t);
     }
-  }, [listings]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listings, route]);
 
   async function share(listing: Listing) {
     const url = `${window.location.origin}${window.location.pathname}?gig=${listing.id}`;
@@ -418,19 +434,20 @@ export default function App() {
   }
 
   const openPost = () => {
+    setTab("gigs");
     setShowForm(true);
-    requestAnimationFrame(() =>
-      document.getElementById("post")?.scrollIntoView({ behavior: "smooth", block: "start" }),
-    );
+    if (route !== "board") goBoard();
+    setTimeout(() =>
+      document.getElementById("post")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
   };
 
   return (
     <div className="page">
       <nav className="nav">
-        <a className="logo" href="#top">Hustle<span>Board</span></a>
+        <a className="logo" href="#/">Hustle<span>Board</span></a>
         <div className="nav-links">
-          <a href="#board">The board</a>
-          <a href="#how">How it works</a>
+          <a href="#/" className={route === "home" ? "active" : ""}>Home</a>
+          <a href="#/board" className={route === "board" ? "active" : ""}>The board</a>
         </div>
         <div className={`api-pill ${apiState}`}>
           <span className="dot" />
@@ -443,7 +460,9 @@ export default function App() {
         <button className="primary nav-cta" onClick={openPost}>Post your gig</button>
       </nav>
 
-      <header className="hero" id="top">
+      {route === "home" && (
+      <>
+      <header className="hero">
         <p className="eyebrow">ACU campus gigs and services</p>
         <h1>
           Find a student<br />
@@ -455,7 +474,7 @@ export default function App() {
           WhatsApp. No middleman, no commission.
         </p>
         <div className="hero-ctas">
-          <a className="primary big cta-link" href="#board">Browse the board</a>
+          <a className="primary big cta-link" href="#/board">Browse the board</a>
           <button className="big ghost" onClick={openPost}>Post your gig</button>
         </div>
         <p className="hero-note">Numbers stay hidden until a buyer taps chat.</p>
@@ -509,7 +528,43 @@ export default function App() {
         </div>
       </section>
 
-      <section className="board" id="board">
+      <section className="featured">
+        <div className="board-head">
+          <h2>Fresh on the board</h2>
+          <p>Real gigs from students around campus, newest first.</p>
+        </div>
+        {listings.length === 0 ? (
+          <div className="card empty">
+            <strong>The board is open.</strong>
+            <p>Be the first name students see. Post your gig in under a minute.</p>
+            <button className="primary" onClick={openPost}>Post the first gig</button>
+          </div>
+        ) : (
+          <>
+            <main className="grid">
+              {listings.slice(0, 3).map((l) => (
+                <article key={l.id} className="card listing" data-cat={l.category}>
+                  <div className="listing-top">
+                    <span className="tag">{l.category}</span>
+                    {l.completedJobs > 0 && <span className="badge">✓ {l.completedJobs} done</span>}
+                  </div>
+                  <h3>{l.title}</h3>
+                  <p className="price">{naira(l.price)}</p>
+                  <p className="meta">{l.seller}{l.location ? ` · ${l.location}` : ""}</p>
+                </article>
+              ))}
+            </main>
+            <div className="featured-cta">
+              <a className="primary big cta-link" href="#/board">See all gigs</a>
+            </div>
+          </>
+        )}
+      </section>
+      </>
+      )}
+
+      {route === "board" && (
+      <section className="board">
         <div className="board-head">
           <h2>The board</h2>
           <p>Live gigs from students around campus. Every listing here is real, posted by a student you can chat with.</p>
@@ -943,6 +998,7 @@ export default function App() {
         </section>
       )}
       </section>
+      )}
 
       <footer>
         <p>

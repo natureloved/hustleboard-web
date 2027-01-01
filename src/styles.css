@@ -620,3 +620,9 @@ button.danger.solid { background: var(--red); border-color: var(--red); color: #
 @media (max-width: 640px) {
   .toast { top: 68px; font-size: 13.5px; }
 }
+
+/* Separated homepage and dashboard */
+.nav-links a.active { color: var(--ink); border-bottom: 2px solid var(--accent); padding-bottom: 2px; }
+.featured { margin-top: 52px; }
+.featured-cta { display: flex; justify-content: center; margin-top: 22px; }
+.board { margin-top: 28px; }
