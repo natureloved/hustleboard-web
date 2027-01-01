@@ -566,3 +566,29 @@ footer .footer-tag { margin-left: 0; text-align: left; }
 .dash-note { color: var(--ink); text-align: left; }
 .dash-note h3 { margin: 8px 0 4px; }
 .dash-reviews { margin-top: 36px; background: #fffdf6; color: var(--ink); border-radius: 18px; padding: 22px; }
+
+/* Mobile compatibility: Android + iPhone */
+html, body { overflow-x: hidden; }
+body { padding-bottom: env(safe-area-inset-bottom); }
+input, select, textarea { font-size: 16px; } /* stops iOS Safari auto-zoom on focus */
+button, a, .chip { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+@media (max-width: 720px) {
+  .wrap { padding-inline: 18px; }
+  .nav-row { gap: 10px; min-height: 58px; }
+  .nav-links { gap: 10px; }
+  .nav-links a { font-size: 13.5px; padding: 12px 0; }
+  .hero { padding-block: 36px 30px; }
+  .hero h1 { font-size: clamp(38px, 11vw, 54px); }
+  .hero-ctas { flex-direction: column; align-items: stretch; }
+  .hero-ctas a, .hero-ctas button { text-align: center; min-height: 52px; }
+  .notes { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .filter-row { grid-template-columns: minmax(0, 1fr); }
+  .steps { grid-template-columns: minmax(0, 1fr); }
+  .floating-post { bottom: calc(18px + env(safe-area-inset-bottom)); }
+  .toast { width: calc(100vw - 28px); }
+  .confirm-row { flex-wrap: wrap; }
+  .confirm-row input { flex: 1 1 120px; min-height: 48px; }
+  .note-links button { min-height: 44px; }
+  .dash-head { align-items: flex-start; }
+  .marquee { transform: rotate(-1.2deg) scale(1.05); }
+}
