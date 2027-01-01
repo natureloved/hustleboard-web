@@ -42,11 +42,8 @@ export function NoteFace({ listing: l, fair, children }: { listing: NoteListing;
       <span className="note-text">{l.description}</span>
       <span className="meta">
         {who.filter(Boolean).join(" · ")}
-        {l.interest !== undefined && (
-          <>
-            {" · "}
-            {l.interest > 0 && <span key={l.interest} className="asked">{l.interest} asked</span>}
-          </>
+        {(l.interest ?? 0) > 0 && (
+          <>{" · "}<span key={l.interest} className="asked">{l.interest} asked</span></>
         )}
       </span>
       {l.identityVerified && (

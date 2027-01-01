@@ -167,7 +167,9 @@ export default function App() {
             for (const [id, token] of Object.entries(manageTokens())) {
               await api.claim(id, token).catch(() => {});
             }
+            const wasPrompt = showSignInPrompt;
             setShowSignInPrompt(false);
+            if (wasPrompt) setTimeout(() => { setTab("gigs"); setShowForm(true); goBoard(); setTimeout(() => scrollToId("post"), 80); }, 50);
             setNotice(`Welcome, ${result.user.name.split(" ")[0] || "seller"}. Your gigs are attached to your account.`);
             load();
           } catch {
@@ -446,7 +448,9 @@ export default function App() {
       department: listing.department ?? "", level: listing.level ?? "", matric: "",
     });
     setShowForm(true);
-    scrollToId("post");
+    setTab("gigs");
+    if (route !== "board") goBoard();
+    setTimeout(() => scrollToId("post"), 60);
     setNotice("Editing your gig. Re-enter your WhatsApp number to save.");
   }
 
@@ -665,7 +669,7 @@ export default function App() {
             <span className="user-chip">
               {user.picture && <img src={user.picture} alt="" referrerPolicy="no-referrer" />}
               <span>{user.name.split(" ")[0] || user.email}</span>
-              <button className="quiet" onClick={signOut}>Sign out</button>
+              <button className="quiet nav-signout" onClick={signOut}>Sign out</button>
             </span>
           ) : (
             <div ref={googleBtnRef} className="google-btn" />
@@ -1193,7 +1197,7 @@ export default function App() {
                         {mine.some((l) => l.identityVerified) ? " · Identity checked" : ""}
                       </p>
                     </div>
-                    <button className="primary dash-post" onClick={openPost}>Post a gig</button>
+                    <button className="primary dash-post" onClick={openPost}>Post a gig</button><button className="quiet dash-signout" onClick={signOut}>Sign out</button>
                   </div>
                   <div className="my-stats reveal">
                     <div><strong>{mine.length}</strong><span>gigs live</span></div>
