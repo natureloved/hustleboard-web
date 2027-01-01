@@ -490,3 +490,7 @@ footer { margin-top: 64px; padding: 40px 0 28px; border-top: 1px solid var(--bor
 .footer-post:hover { color: var(--accent); }
 .footer-safety p { color: var(--muted, #5b6b60); line-height: 1.6; margin: 8px 0 0; }
 .footer-base { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; margin-top: 32px; padding-top: 18px; border-top: 1px solid var(--border, #e2ded0); color: var(--muted, #5b6b60); font-size: 13.5px; }
+.user-chip { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+.user-chip img { width: 26px; height: 26px; border-radius: 50%; }
+.google-btn { display: inline-flex; }
+@media (max-width: 640px) { .user-chip span { display: none; } }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { api, type GigRequest, type Listing } from "./api";
+import { api, sessionToken, type GigRequest, type Listing, type SellerUser } from "./api";
 import { downloadFlyer } from "./flyer";
 import { Logo, Mark } from "./Logo";
 import { Note, NoteFace, Stars, naira, noteStyle } from "./Note";
@@ -115,6 +115,65 @@ export default function App() {
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [adminKey, setAdminKey] = useState("");
+  const [user, setUser] = useState<SellerUser | null>(null);
+  const googleBtnRef = useRef<HTMLDivElement>(null);
+
+  // Restore seller session, and claim any gigs this browser holds tokens for.
+  useEffect(() => {
+    if (!sessionToken()) return;
+    api.me().then(async (me) => {
+      setUser(me.user);
+      for (const [id, token] of Object.entries(manageTokens())) {
+        if (!me.myListings.includes(id)) await api.claim(id, token).catch(() => {});
+      }
+    }).catch(() => localStorage.removeItem("hb-session"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const signOut = () => {
+    localStorage.removeItem("hb-session");
+    setUser(null);
+    setNotice("Signed out. Your gigs stay on the board.");
+  };
+
+  // Google Identity Services button, only when a client ID is configured.
+  useEffect(() => {
+    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
+    if (!clientId || user || !googleBtnRef.current) return;
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.onload = () => {
+      const google = (window as unknown as { google?: { accounts: { id: {
+        initialize: (o: object) => void;
+        renderButton: (el: HTMLElement, o: object) => void;
+      } } } }).google;
+      if (!google || !googleBtnRef.current) return;
+      google.accounts.id.initialize({
+        client_id: clientId,
+        callback: async (response: { credential: string }) => {
+          try {
+            const result = await api.googleSignIn(response.credential);
+            localStorage.setItem("hb-session", result.token);
+            setUser(result.user);
+            for (const [id, token] of Object.entries(manageTokens())) {
+              await api.claim(id, token).catch(() => {});
+            }
+            setNotice(`Welcome, ${result.user.name.split(" ")[0] || "seller"}. Your gigs are attached to your account.`);
+            load();
+          } catch {
+            setError("Google sign-in failed. Try again.");
+          }
+        },
+      });
+      google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: "outline", size: "medium", text: "signin_with", shape: "pill",
+      });
+    };
+    document.head.appendChild(script);
+    return () => { script.remove(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
   const [reportingId, setReportingId] = useState("");
   const [reportReason, setReportReason] = useState("");
   const [sendingReport, setSendingReport] = useState(false);
@@ -569,6 +628,15 @@ export default function App() {
               <span className="dot" />
               {apiState === "checking" ? "Waking the board..." : "Board unreachable"}
             </div>
+          )}
+          {user ? (
+            <span className="user-chip">
+              {user.picture && <img src={user.picture} alt="" referrerPolicy="no-referrer" />}
+              <span>{user.name.split(" ")[0] || user.email}</span>
+              <button className="quiet" onClick={signOut}>Sign out</button>
+            </span>
+          ) : (
+            <div ref={googleBtnRef} className="google-btn" />
           )}
           <button className="primary nav-cta" onClick={openPost}>Post your gig</button>
         </div>

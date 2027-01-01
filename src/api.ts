@@ -31,10 +31,19 @@ export function visitorId(): string {
   return id;
 }
 
+export interface SellerUser { email: string; name: string; picture: string; }
+export const sessionToken = () => localStorage.getItem("hb-session") ?? "";
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = sessionToken();
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
-    headers: { "Content-Type": "application/json", "x-visitor-id": visitorId(), ...(init?.headers ?? {}) },
+    headers: {
+      "Content-Type": "application/json",
+      "x-visitor-id": visitorId(),
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(init?.headers ?? {}),
+    },
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -44,6 +53,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  googleSignIn: (credential: string) =>
+    request<{ token: string; user: SellerUser }>("/api/auth/google", {
+      method: "POST", body: JSON.stringify({ credential }),
+    }),
+  me: () => request<{ user: SellerUser; myListings: string[] }>("/api/auth/me"),
+  claim: (id: string, token: string) =>
+    request<Listing>(`/api/listings/${id}/claim`, {
+      method: "POST", headers: { "x-manage-token": token },
+    }),
   health: () => request<{ status: string }>("/api/health"),
   categories: () => request<{ categories: string[] }>("/api/categories"),
   list: (params: { search?: string; category?: string; sort?: string; maxPrice?: string }) => {
