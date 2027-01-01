@@ -1,0 +1,39 @@
+# HustleBoard (frontend)
+
+Frontend for **HustleBoard**: campus gigs and services for ACU students.
+Find a student who can do it. Built for the HatchDev (Nithub)
+assignment: Dockerfile + Render backend + CORS restricted to this
+frontend only.
+
+- Backend repo: _link added at submission_
+- Backend API (Render): _link added at submission_
+- This frontend (Vercel): _link added at submission_
+
+## Stack
+
+React + TypeScript + Vite. The "Backend connected" pill in the header
+proves the cross-origin call to the Render backend works. Sellers'
+phone numbers are never shown on cards; the Chat on WhatsApp button
+asks the backend for the contact link.
+
+## Run locally
+
+```bash
+npm install
+cp .env.example .env   # VITE_API_URL=http://localhost:3000
+npm run dev            # http://localhost:5173
+```
+
+The backend must allow this origin: start it with
+`FRONTEND_URL=http://localhost:5173`.
+
+## Deploy on Vercel
+
+1. Import this repo into Vercel (framework preset: Vite, auto-detected).
+2. Environment variable: `VITE_API_URL` = the Render backend URL,
+   no trailing slash (e.g. `https://hustleboard-api.onrender.com`).
+3. Deploy, then set the backend's `FRONTEND_URL` on Render to this
+   site's exact Vercel URL so CORS allows this frontend, and only it.
+
+Note: Render's free tier sleeps when idle, so the first load after a
+quiet period can take about 30 to 60 seconds while the backend wakes.
