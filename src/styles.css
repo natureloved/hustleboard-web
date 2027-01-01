@@ -592,3 +592,13 @@ button, a, .chip { -webkit-tap-highlight-color: transparent; touch-action: manip
   .dash-head { align-items: flex-start; }
   .marquee { transform: rotate(-1.2deg) scale(1.05); }
 }
+
+/* iPhone fixes from device photo */
+@media (max-width: 720px) {
+  .hero-ctas { flex-direction: column; }
+  .hero-ctas a, .hero-ctas button { flex: none; height: 54px; display: grid; place-items: center; padding: 0 20px; }
+  .nav-row { flex-wrap: nowrap; overflow: hidden; }
+  .brand { flex: none; }
+  .nav-links a[href="#/board"] { display: none; }
+  .google-btn { transform: scale(0.88); transform-origin: right center; }
+}
