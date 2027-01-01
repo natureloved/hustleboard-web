@@ -138,7 +138,9 @@ export default function App() {
 
   // Google Identity Services button, only when a client ID is configured.
   useEffect(() => {
-    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
+    // OAuth client IDs are public by design; env can override this default.
+    const clientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)
+      ?? "875176302682-iklfk44l67u4ae43n1f5ste3citqmb8h.apps.googleusercontent.com";
     if (!clientId || user || !googleBtnRef.current) return;
     const script = document.createElement("script");
     script.src = "https://accounts.google.com/gsi/client";
