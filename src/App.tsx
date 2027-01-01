@@ -209,6 +209,18 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
   const goBoard = () => { window.location.hash = "#/board"; };
+  // Scroll reveal: sections and cards rise in once, staggered by CSS.
+  useEffect(() => {
+    const els = document.querySelectorAll(".reveal:not(.in)");
+    const io = new IntersectionObserver(
+      (entries) => entries.forEach((e) => {
+        if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+      }),
+      { threshold: 0.12 },
+    );
+    els.forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  });
   const [requests, setRequests] = useState<GigRequest[]>([]);
   const [showRequestForm, setShowRequestForm] = useState(false);
   const [requestForm, setRequestForm] = useState(EMPTY_NEED);
@@ -727,7 +739,7 @@ export default function App() {
 
           <section className="board">
             <div className="wrap">
-              <div className="board-head">
+              <div className="board-head reveal">
                 <div>
                   <h2>Fresh on the board</h2>
                   <p>Real gigs from students around campus, newest first.</p>
@@ -760,7 +772,7 @@ export default function App() {
 
           <section className="how wrap" id="how">
             <h2>How it works</h2>
-            <div className="steps">
+            <div className="steps reveal">
               <article>
                 <div className="step-top"><Mark state="open" size={46} /><span className="step-num">1</span></div>
                 <h3>Post or browse</h3>
@@ -784,7 +796,7 @@ export default function App() {
       {route === "board" && (
         <section className="board">
           <div className="wrap">
-            <div className="board-head">
+            <div className="board-head reveal">
               <div>
                 <h1 className="board-title">The board</h1>
                 <p>Every note here is real, pinned by a student you can chat with. Meet in public, pay after delivery where possible.</p>
@@ -1133,7 +1145,7 @@ export default function App() {
       {route === "me" && (
         <section className="board">
           <div className="wrap">
-            <div className="board-head">
+            <div className="board-head reveal">
               <h2>My gigs</h2>
               <p>{user ? `Signed in as ${user.email}. Gigs attached to your account, with your badges and reviews.` : "Sign in with Google to see gigs attached to your account."}</p>
             </div>
@@ -1143,7 +1155,7 @@ export default function App() {
               const asked = mine.reduce((sum, l) => sum + l.interest, 0);
               return (
                 <>
-                  <div className="my-stats">
+                  <div className="my-stats reveal">
                     <div><strong>{mine.length}</strong><span>gigs live</span></div>
                     <div><strong>{jobs}</strong><span>jobs done</span></div>
                     <div><strong>{asked}</strong><span>people asked</span></div>

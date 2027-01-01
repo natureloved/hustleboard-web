@@ -519,3 +519,17 @@ footer .footer-tag { margin-left: 0; text-align: left; }
 .step-num { width: 30px; height: 30px; border-radius: 50%; background: var(--sun, #ffc629); color: var(--ink); font-weight: 800; display: grid; place-items: center; font-size: 15px; }
 .steps h3 { margin-top: 16px; font-size: 21px; }
 .steps p { line-height: 1.6; }
+
+/* Motion pass: reveal, stagger, lift */
+@media (prefers-reduced-motion: no-preference) {
+  .reveal { opacity: 0; transform: translateY(26px); transition: opacity 0.65s var(--ease-out, cubic-bezier(0.23,1,0.32,1)), transform 0.65s var(--ease-out, cubic-bezier(0.23,1,0.32,1)); }
+  .reveal.in { opacity: 1; transform: none; }
+  .steps article, .my-stats div { transition: transform 0.35s var(--ease-out, cubic-bezier(0.23,1,0.32,1)), box-shadow 0.35s; }
+  .steps article:hover, .my-stats div:hover { transform: translateY(-5px) rotate(-0.4deg); box-shadow: 0 16px 34px rgb(20 32 26 / 0.14); }
+  .steps.reveal article { opacity: 0; transform: translateY(30px) rotate(1deg); transition: opacity 0.6s var(--ease-out, cubic-bezier(0.23,1,0.32,1)), transform 0.6s var(--ease-out, cubic-bezier(0.23,1,0.32,1)); }
+  .steps.reveal.in article { opacity: 1; transform: none; }
+  .steps.reveal.in article:nth-child(2) { transition-delay: 0.12s; }
+  .steps.reveal.in article:nth-child(3) { transition-delay: 0.24s; }
+  button, .chip, a { transition: transform 0.18s var(--ease-out, cubic-bezier(0.23,1,0.32,1)); }
+  button:active { transform: scale(0.97); }
+}
