@@ -302,3 +302,8 @@ h1{line-height:1.05}
 @media(max-width:760px) and (max-height:799px){.hero{position:relative;height:900px;align-content:start;gap:18px;padding-top:84px}}
 @media(max-height:640px) and (max-width:760px){#how svg.grip{width:30vw}.sp{height:210px}}
 @media(max-width:760px) and (max-height:799px){nav.top{background:var(--cream)}}
+
+.lo { display: inline-flex; align-items: center; gap: 9px; }
+.wordmark { font-size: 21px; font-weight: 800; letter-spacing: -0.02em; color: inherit; white-space: nowrap; }
+.wordmark b { color: #0f7a3d; }
+@media (max-width: 420px) { .wordmark { font-size: 18px; } }

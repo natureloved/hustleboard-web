@@ -598,7 +598,7 @@ function Nav({ light, user, sound, onSound, onGo, onPost, onRetry }: {
   return (
     <>
       <nav className="top" ref={nav} aria-label="Main">
-        <button className="lo" aria-label="HustleBoard, home" onClick={() => onGo("")}><Mark /></button>
+        <button className="lo" aria-label="HustleBoard, home" onClick={() => onGo("")}><Mark /><span className="wordmark"><b>Hustle</b>Board</span></button>
         {pill}
         <button className="l" onClick={() => onGo("board")}>Board</button>
         <button className="l" onClick={() => onGo("need")}>I need</button>
