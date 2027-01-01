@@ -558,14 +558,12 @@ export default function App() {
             <a href="#/" aria-current={route === "home" ? "page" : undefined}>Home</a>
             <a href="#/board" aria-current={route === "board" ? "page" : undefined}>The board</a>
           </div>
-          <div className={`api-pill ${apiState}`}>
-            <span className="dot" />
-            {apiState === "online"
-              ? "Backend connected"
-              : apiState === "checking"
-                ? "Checking backend..."
-                : "Backend unreachable"}
-          </div>
+          {apiState !== "online" && (
+            <div className={`api-pill ${apiState}`}>
+              <span className="dot" />
+              {apiState === "checking" ? "Waking the board..." : "Board unreachable"}
+            </div>
+          )}
           <button className="primary nav-cta" onClick={openPost}>Post your gig</button>
         </div>
       </nav>
