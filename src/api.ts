@@ -3,6 +3,8 @@ export interface Review { rating: number; text: string; at: string; }
 export interface Listing {
   id: string; title: string; category: string; price: number;
   description: string; seller: string; location: string;
+  department: string; level: string;
+  matricOnFile: boolean; identityVerified: boolean;
   interest: number; completedJobs: number; reviews: Review[];
   reviewCount: number; rating: number | null; createdAt: string;
   manageToken?: string;
@@ -11,6 +13,7 @@ export interface Listing {
 export interface NewListing {
   title: string; category: string; price: number; description: string;
   seller: string; whatsapp: string; location: string;
+  department: string; level: string; matric: string;
 }
 
 export interface GigRequest {
@@ -70,6 +73,12 @@ export const api = {
   report: (id: string, reason: string) =>
     request<{ reported: boolean }>(`/api/listings/${id}/report`, {
       method: "POST", body: JSON.stringify({ reason }),
+    }),
+  adminVerify: (id: string, adminKey: string, verified: boolean) =>
+    request<Listing>(`/api/admin/listings/${id}/verify`, {
+      method: "POST",
+      headers: { "x-admin-key": adminKey },
+      body: JSON.stringify({ verified }),
     }),
   adminReports: (adminKey: string) =>
     request<{ count: number; listings: { id: string; title: string; seller: string; reports: number; reportDetails: { reason: string; at: string }[] }[] }>(

@@ -626,3 +626,4 @@ button.danger.solid { background: var(--red); border-color: var(--red); color: #
 .featured { margin-top: 52px; }
 .featured-cta { display: flex; justify-content: center; margin-top: 22px; }
 .board { margin-top: 28px; }
+.trust { color: var(--accent); font-weight: 800; font-size: 13px; margin: 4px 0 0; }

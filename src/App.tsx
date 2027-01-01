@@ -122,6 +122,9 @@ export default function App() {
     seller: "",
     whatsapp: "",
     location: "",
+    department: "",
+    level: "",
+    matric: "",
   });
 
   const load = useCallback(async () => {
@@ -192,7 +195,7 @@ export default function App() {
         if (created.manageToken) saveToken(created.id, created.manageToken);
         setNotice("Your gig is live on the board. This browser can edit or delete it anytime.");
       }
-      setForm({ title: "", category: "Design", price: "", description: "", seller: "", whatsapp: "", location: "" });
+      setForm({ title: "", category: "Design", price: "", description: "", seller: "", whatsapp: "", location: "", department: "", level: "", matric: "" });
       setShowForm(false);
       setSearch("");
       setCategory("");
@@ -282,6 +285,7 @@ export default function App() {
       title: listing.title, category: listing.category, price: String(listing.price),
       description: listing.description, seller: listing.seller,
       whatsapp: "", location: listing.location,
+      department: listing.department ?? "", level: listing.level ?? "", matric: "",
     });
     setShowForm(true);
     requestAnimationFrame(() =>
@@ -550,7 +554,7 @@ export default function App() {
                   </div>
                   <h3>{l.title}</h3>
                   <p className="price">{naira(l.price)}</p>
-                  <p className="meta">{l.seller}{l.location ? ` · ${l.location}` : ""}</p>
+                  <p className="meta">{l.seller}{l.department ? ` · ${l.department}` : ""}{l.level ? `, ${l.level} level` : ""}{l.location ? ` · ${l.location}` : ""}</p>
                 </article>
               ))}
             </main>
@@ -641,6 +645,31 @@ export default function App() {
                 onChange={(e) => setForm({ ...form, location: e.target.value })}
               />
             </label>
+            <label>
+              Department (optional)
+              <input
+                placeholder="e.g. Computer Science"
+                value={form.department}
+                onChange={(e) => setForm({ ...form, department: e.target.value })}
+              />
+            </label>
+            <label>
+              Level (optional)
+              <select value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value })}>
+                <option value="">Prefer not to say</option>
+                {["100", "200", "300", "400", "500", "600"].map((l) => (
+                  <option key={l} value={l}>{l} level</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Matric number (optional, private)
+              <input
+                placeholder="Never shown publicly"
+                value={form.matric}
+                onChange={(e) => setForm({ ...form, matric: e.target.value })}
+              />
+            </label>
             <label className="wide">
               Description
               <textarea
@@ -654,8 +683,9 @@ export default function App() {
             </label>
           </div>
           <p className="hint">
-            Your number stays hidden. It is only revealed when a buyer taps
-            Chat on WhatsApp.
+            Your number stays hidden until a buyer taps Chat. Your matric
+            number is never displayed, it only supports an identity-checked
+            badge after the admin sees your student ID privately.
           </p>
           <button className="primary" disabled={saving}>
             {saving ? "Posting..." : "Put it on the board"}
@@ -777,9 +807,16 @@ export default function App() {
             <p>{l.description}</p>
             <p className="meta">
               {l.seller}
+              {l.department ? ` · ${l.department}` : ""}
+              {l.level ? `, ${l.level} level` : ""}
               {l.location ? ` · ${l.location}` : ""} ·{" "}
               <span key={l.interest} className="asked">{l.interest} asked</span>
             </p>
+            {(l.identityVerified || l.matricOnFile) && (
+              <p className="trust">
+                {l.identityVerified ? "🛡 Identity checked" : "Matric on file"}
+              </p>
+            )}
             <div className="actions">
               <button className="primary" onClick={() => contact(l)}>
                 Chat on WhatsApp
@@ -1021,6 +1058,28 @@ export default function App() {
               <button className="quiet small" onClick={loadReports}>
                 View reports
               </button>
+            )}
+            {adminKey && listings.length > 0 && (
+              <div className="admin-reports">
+                {listings.map((l) => (
+                  <article key={l.id}>
+                    <strong>{l.title}</strong> by {l.seller}
+                    {l.matricOnFile ? " · matric on file" : " · no matric"}
+                    {l.identityVerified ? " · identity checked" : ""}
+                    <div>
+                      <button className="quiet small" onClick={async () => {
+                        try {
+                          await api.adminVerify(l.id, adminKey, !l.identityVerified);
+                          setNotice(l.identityVerified ? "Identity badge removed." : "Identity checked badge added.");
+                          load();
+                        } catch { setError("Verify failed. Check the admin key."); }
+                      }}>
+                        {l.identityVerified ? "Remove badge" : "Mark identity checked"}
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
             )}
             {adminReports !== null &&
               (adminReports.length === 0 ? (
