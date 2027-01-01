@@ -1,27 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, sessionToken, type GigRequest, type Listing, type SellerUser } from "./api";
+import { Board } from "./board";
 import { downloadFlyer } from "./flyer";
-import { Logo, Mark } from "./Logo";
-import { Note, NoteFace, Stars, naira, noteStyle } from "./Note";
+import { EMPTY_GIG, NeedDialog, PassDialog, PostDialog, type GigForm, type NeedForm } from "./Forms";
+import { GigDialog } from "./Gig";
+import { Curtain, Torch, upNepa, type CurtainHandle } from "./Light";
+import { Mark } from "./Logo";
+import { MeDialog } from "./Me";
+import { calm, clamp, mix, onFrame, play, setSound } from "./motion";
+import { naira, NoteFace, PAPER, tint } from "./NoteFace";
+import { Doodle } from "./doodles";
+import { say, Toast, type GigActions, type HandshakeCode } from "./parts";
+import { SealDialog } from "./Seal";
+import { Duo, Foot, Hero, How, Lonely, Needs } from "./sections";
 
-type ApiState = "checking" | "online" | "offline";
+type Light = "waking" | "on" | "off";
+type Place = "top" | "board" | "need" | "how" | "foot";
+type Report = Awaited<ReturnType<typeof api.adminReports>>["listings"][number];
 
-// The headline verb and the note beside it change together, so the hero
-// always shows a real gig that matches the words.
-const VERBS = [
-  { verb: "braid it", category: "Hair & Beauty" },
-  { verb: "design it", category: "Design" },
-  { verb: "fix it", category: "Repairs" },
-  { verb: "tutor it", category: "Tutoring" },
-  { verb: "print it", category: "Typing & Printing" },
-  { verb: "shoot it", category: "Photography" },
-];
-
-const REPORT_REASONS = [
-  "Scam or fraud", "Asked for payment, then vanished", "Fake price", "Did not show up", "Harassment", "Other",
-];
-
+const CATEGORIES = Object.keys(PAPER);
+// Notes for categories nobody has taken yet. They invite the first seller.
+const OPEN: Record<string, string> = {
+  "Hair & Beauty": "Who fit braid hair?", Design: "Who fit design logo?", Repairs: "Who fit fix phone?",
+  Tutoring: "Who fit teach maths?", "Typing & Printing": "Who fit print project?", Food: "Who fit bake cake?",
+  Photography: "Who fit snap pictures?", Other: "Who fit run errands?",
+};
 const SYNONYMS: [RegExp, string][] = [
   [/braid|weave|wig|hair|twist|locs/i, "Hair & Beauty"],
   [/tutor|lesson|maths|math|physics|exam|past question/i, "Tutoring"],
@@ -32,8 +35,8 @@ const SYNONYMS: [RegExp, string][] = [
   [/cake|food|chops|cater|snack/i, "Food"],
 ];
 
-/** "braids under 8k" -> category + budget. Plain words, no gimmick. */
-function parseSearch(raw: string): { search: string; category: string; maxPrice: string } {
+/** "braids under 8k" becomes a category and a budget. Plain rules, no magic. */
+function parseSearch(raw: string) {
   let text = raw;
   let maxPrice = "";
   const budget = text.match(/(?:under|below|max|less than)\s*₦?\s*([\d,]+)\s*(k)?/i);
@@ -42,1430 +45,626 @@ function parseSearch(raw: string): { search: string; category: string; maxPrice:
     if (amount > 0) maxPrice = String(amount);
     text = text.replace(budget[0], " ").trim();
   }
-  let category = "";
-  for (const [pattern, cat] of SYNONYMS) {
-    if (pattern.test(text)) { category = cat; break; }
-  }
+  const category = SYNONYMS.find(([pattern]) => pattern.test(text))?.[1] ?? "";
   return { search: category ? "" : text, category, maxPrice };
 }
 
-function timeLeft(deadline: string): string {
-  const ms = new Date(deadline).getTime() - Date.now();
-  if (ms <= 0) return "expired";
-  const hours = Math.floor(ms / 3600_000);
-  if (hours < 1) return `${Math.max(1, Math.floor(ms / 60_000))}m left`;
-  if (hours < 24) return `${hours}h left`;
-  return `${Math.floor(hours / 24)}d ${hours % 24}h left`;
-}
-
-const EMPTY_FORM = {
-  title: "", category: "Design", price: "", description: "", seller: "",
-  whatsapp: "", location: "", department: "", level: "", matric: "",
-};
-const EMPTY_NEED = { title: "", category: "Hair & Beauty", budget: "", buyer: "", whatsapp: "", hours: "48" };
-
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-function useReducedMotion() {
-  const query = "(prefers-reduced-motion: reduce)";
-  const [reduced, setReduced] = useState(() => matchMedia(query).matches);
-  useEffect(() => {
-    const mq = matchMedia(query);
-    const onChange = () => setReduced(mq.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
-  return reduced;
-}
-
 /** Usual price range for a category, once at least three gigs can be compared. */
-function fairRange(listings: Listing[], category: string): string {
-  const peers = listings.filter((x) => x.category === category).map((x) => x.price).sort((a, b) => a - b);
-  if (peers.length < 3) return "";
-  const lo = peers[Math.floor(peers.length * 0.25)];
-  const hi = peers[Math.min(peers.length - 1, Math.floor(peers.length * 0.75))];
-  return `Usual range: ${naira(lo)} to ${naira(hi)}`;
+function fairRange(listings: Listing[], category: string) {
+  const p = listings.filter((x) => x.category === category).map((x) => x.price).sort((a, b) => a - b);
+  if (p.length < 3) return "";
+  return `Usual range for ${category}: ${naira(p[Math.floor(p.length * 0.25)])} to ${naira(p[Math.min(p.length - 1, Math.floor(p.length * 0.75))])}`;
 }
 
-/** The slip you tear off: a WhatsApp link, plus the handshake code for gigs. */
-interface Slip { title: string; who: string; whatsappUrl: string; listing?: Listing; }
+const read = <T,>(key: string, fallback: T): T => {
+  try { return (JSON.parse(localStorage.getItem(key) ?? "null") as T | null) ?? fallback; } catch { return fallback; }
+};
+const write = (key: string, value: unknown) => {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode: just not remembered */ }
+};
+const tokens = () => read<Record<string, string>>("hb-manage", {});
+const saveToken = (id: string, token: string) => write("hb-manage", { ...tokens(), [id]: token });
+const codes = () => read<Record<string, string>>("hb-handshakes", {});
+
+interface Cache { listings: Listing[]; requests: GigRequest[] }
+const cached = read<Cache>("hb-cache", { listings: [], requests: [] });
+
+// Addresses: #/ #/board #/need #/how #/me #/admin. Hash-routed, so Vercel needs no rewrites.
+const address = () => window.location.hash.replace(/^#\/?/, "");
 
 export default function App() {
-  const reduced = useReducedMotion();
-  const [featured, setFeatured] = useState<Listing[]>([]);
-  const [settled, setSettled] = useState(false);
-  const [pinnedId, setPinnedId] = useState("");
-  const [tearingId, setTearingId] = useState("");
-  const [asked, setAsked] = useState<string[]>(() => {
-    try { return JSON.parse(localStorage.getItem("hb-asked") ?? "[]"); } catch { return []; }
-  });
-  const [slip, setSlip] = useState<Slip | null>(null);
-  const [slipNote, setSlipNote] = useState("");
-  const slipRef = useRef<HTMLDialogElement>(null);
-  const shown = useRef<Listing[]>([]);
-  const linkedGigDone = useRef(false);
-  const [listings, setListings] = useState<Listing[]>([]);
-  const [categories, setCategories] = useState<string[]>([]);
-  const [apiState, setApiState] = useState<ApiState>("checking");
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [light, setLight] = useState<Light>("waking");
+  const [torchOff, setTorchOff] = useState(false);
+  const [trying, setTrying] = useState(false);
+  const [listings, setListings] = useState<Listing[]>(cached.listings);
+  const [requests, setRequests] = useState<GigRequest[]>(cached.requests);
+  const [categories, setCategories] = useState<string[]>(CATEGORIES);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
   const [sort, setSort] = useState("new");
-  const [showForm, setShowForm] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [adminKey, setAdminKey] = useState(() => sessionStorage.getItem("hb-admin") ?? "");
   const [user, setUser] = useState<SellerUser | null>(null);
   const [myIds, setMyIds] = useState<string[]>([]);
-  const googleBtnRef = useRef<HTMLDivElement>(null);
-  const promptBtnRef = useRef<HTMLDivElement>(null);
-  const [showSignInPrompt, setShowSignInPrompt] = useState(false);
+  const [toast, setToast] = useState<{ kind: "good" | "bad"; text: string; id: number } | null>(null);
+  const [gigId, setGigId] = useState("");
+  const [seal, setSeal] = useState<{ listing: Listing; code: string; side: "buyer" | "seller"; jobs: number } | null>(null);
+  const [posting, setPosting] = useState<{ form: GigForm; editingId: string } | null>(null);
+  const [needing, setNeeding] = useState(false);
+  const [needSlip, setNeedSlip] = useState<{ request: GigRequest; url: string } | null>(null);
+  const [busyNeed, setBusyNeed] = useState("");
+  const [pass, setPass] = useState<{ reason: string; next: () => void } | null>(null);
+  const [me, setMe] = useState(false);
+  const [sound, setSoundOn] = useState(false);
+  const [admin, setAdmin] = useState(() => address() === "admin");
+  const [adminKey, setAdminKey] = useState(() => { try { return sessionStorage.getItem("hb-admin") ?? ""; } catch { return ""; } });
+  const [reports, setReports] = useState<Report[] | null>(null);
+  const [done, setDone] = useState(""); // the gig that was just sealed
 
-  // Restore seller session, and claim any gigs this browser holds tokens for.
+  const all = useRef<Listing[]>(cached.listings); // every gig, whatever the filter
+  const curtain = useRef<CurtainHandle>(null);
+  const opened = useRef(false);
+  const board = useRef<Board | null>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const back = useRef<SVGSVGElement>(null);
+  const front = useRef<SVGSVGElement>(null);
+  const thrown = useRef<{ id: string; x: number; y: number } | null>(null);
+  const lightNow = useRef<Light>("waking");
+
+  const tell = (text: string) => setToast({ kind: "good", text, id: Date.now() });
+  const fail = (err: unknown, fallback: string) => setToast({ kind: "bad", text: say(err, fallback), id: Date.now() });
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), toast.kind === "bad" ? 6500 : 4500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // ---------- data ----------
+  const plain = !search && !category && !maxPrice && sort === "new";
+  const load = useCallback(async () => {
+    const wanted = parseSearch(search);
+    const get = () => Promise.all([
+      api.health(),
+      api.categories(),
+      api.list({ search: wanted.search, category: category || wanted.category, sort, maxPrice: maxPrice || wanted.maxPrice }),
+      api.requests().catch(() => ({ count: 0, requests: [] as GigRequest[] })),
+    ]);
+    try {
+      // Render's free tier sleeps when idle. One quiet second try before saying so.
+      const [, cats, data, reqs] = await get().catch(() => new Promise((r) => setTimeout(r, 2500)).then(get));
+      const cameBack = opened.current && lightNow.current !== "on";
+      lightNow.current = "on";
+      if (cameBack) void upNepa().then(() => board.current?.jolt());
+      setLight("on");
+      setTorchOff(false);
+      setCategories(cats.categories);
+      setListings(data.listings);
+      setRequests(reqs.requests);
+      if (!search && !category && !maxPrice && sort === "new") {
+        all.current = data.listings;
+        write("hb-cache", { listings: data.listings, requests: reqs.requests } satisfies Cache);
+      }
+    } catch {
+      lightNow.current = "off";
+      setLight("off");
+    }
+  }, [search, category, sort, maxPrice]);
+
+  useEffect(() => {
+    const t = setTimeout(load, lightNow.current === "waking" ? 0 : 250);
+    return () => clearTimeout(t);
+  }, [load]);
+
+  const retry = async () => { setTrying(true); await load(); setTrying(false); };
+
+  // ---------- seller account ----------
+  const claimAll = async (known: string[]) => {
+    for (const [id, token] of Object.entries(tokens())) {
+      if (!known.includes(id)) await api.claim(id, token).catch(() => undefined);
+    }
+    const mine = await api.me();
+    setMyIds(mine.myListings);
+  };
   useEffect(() => {
     if (!sessionToken()) return;
-    api.me().then(async (me) => {
-      setUser(me.user);
-      setMyIds(me.myListings);
-      for (const [id, token] of Object.entries(manageTokens())) {
-        if (!me.myListings.includes(id)) await api.claim(id, token).catch(() => {});
-      }
-    }).catch(() => localStorage.removeItem("hb-session"));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    api.me().then((m) => {
+      setUser(m.user);
+      setMyIds(m.myListings);
+      void claimAll(m.myListings).catch(() => undefined);
+    }).catch((err) => {
+      // Only forget the session when the server says it is no longer valid, not when it is asleep.
+      if (/not signed in|\(401\)/.test(say(err, ""))) localStorage.removeItem("hb-session");
+    });
   }, []);
-
+  const signIn = async (credential: string) => {
+    const result = await api.googleSignIn(credential);
+    localStorage.setItem("hb-session", result.token);
+    await claimAll([]).catch(() => undefined);
+    return result.user;
+  };
   const signOut = () => {
     localStorage.removeItem("hb-session");
     setUser(null);
     setMyIds([]);
-    setNotice("Signed out. Your gigs stay on the board.");
+    setMe(false);
+    tell("Signed out. Your gigs stay on the board.");
+  };
+  const needUser = (reason: string, next: () => void) => { if (user) next(); else setPass({ reason, next }); };
+  const isMine = (id: string) => Boolean(tokens()[id]) || myIds.includes(id);
+
+  const openPost = (wantedCategory = category) => needUser(
+    "Sign in once. Your gigs, jobs and reviews stay on this pass. Buyers never need an account.",
+    () => { setMe(false); setPosting({ form: { ...EMPTY_GIG, category: wantedCategory || "Design" }, editingId: "" }); },
+  );
+  const openMe = () => needUser("Sign in to see your gigs, jobs and reviews.", () => setMe(true));
+
+  const submitGig = async (form: GigForm, from: DOMRect) => {
+    const input = { ...form, price: Number(form.price) };
+    const editingId = posting?.editingId;
+    if (editingId) {
+      await api.update(editingId, tokens()[editingId] ?? "", input);
+      setPosting(null);
+      tell("Your gig is updated.");
+    } else {
+      const created = await api.create(input);
+      if (created.manageToken) saveToken(created.id, created.manageToken);
+      setMyIds((ids) => [created.id, ...ids]);
+      thrown.current = { id: created.id, x: from.left, y: from.top + 0 };
+      setPosting(null);
+      tell("Pinned. The thread runs through your gig now.");
+      scrollTo(0, boardTop());
+      thrown.current.y = from.top + scrollY;
+      setListings((ls) => [created, ...ls.filter((l) => l.id !== created.id)]);
+    }
+    if (plain) await load();
+    else { setSearch(""); setCategory(""); setMaxPrice(""); setSort("new"); }
   };
 
-  // Google Identity Services button, only when a client ID is configured.
-  useEffect(() => {
-    // OAuth client IDs are public by design; env can override this default.
-    const clientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)
-      ?? "875176302682-iklfk44l67u4ae43n1f5ste3citqmb8h.apps.googleusercontent.com";
-    if (!clientId || user || !googleBtnRef.current) return;
-    const script = document.createElement("script");
-    script.src = "https://accounts.google.com/gsi/client";
-    script.async = true;
-    script.onload = () => {
-      const google = (window as unknown as { google?: { accounts: { id: {
-        initialize: (o: object) => void;
-        renderButton: (el: HTMLElement, o: object) => void;
-      } } } }).google;
-      if (!google || !googleBtnRef.current) return;
-      google.accounts.id.initialize({
-        client_id: clientId,
-        callback: async (response: { credential: string }) => {
-          try {
-            const result = await api.googleSignIn(response.credential);
-            localStorage.setItem("hb-session", result.token);
-            setUser(result.user);
-            api.me().then((me) => setMyIds(me.myListings)).catch(() => {});
-            for (const [id, token] of Object.entries(manageTokens())) {
-              await api.claim(id, token).catch(() => {});
-            }
-            const wasPrompt = showSignInPrompt;
-            setShowSignInPrompt(false);
-            if (wasPrompt) setTimeout(() => { setTab("gigs"); setShowForm(true); goBoard(); setTimeout(() => scrollToId("post"), 80); }, 50);
-            setNotice(`Welcome, ${result.user.name.split(" ")[0] || "seller"}. Your gigs are attached to your account.`);
-            load();
-          } catch {
-            setError("Google sign-in failed. Try again.");
-          }
+  const submitNeed = async (form: NeedForm) => {
+    const created = await api.createRequest({ ...form, budget: Number(form.budget), hours: Number(form.hours) });
+    if (created.manageToken) saveToken(created.id, created.manageToken);
+    setNeeding(false);
+    setRequests((rs) => [...rs, created].sort((a, b) => a.deadline.localeCompare(b.deadline)));
+    tell("It's on the line. Sellers can now tap to chat with you.");
+    travel("need");
+    void load();
+  };
+  const contactNeed = async (r: GigRequest) => {
+    setBusyNeed(r.id);
+    try {
+      const result = await api.requestContact(r.id);
+      setRequests((rs) => rs.map((x) => (x.id === r.id ? { ...x, responses: result.responses } : x)));
+      setNeedSlip({ request: r, url: result.whatsappUrl });
+    } catch (err) { fail(err, "Could not reach them right now. Try again in a moment."); }
+    setBusyNeed("");
+  };
+  const removeNeed = async (r: GigRequest) => {
+    try {
+      await api.removeRequest(r.id, tokens()[r.id] ?? "");
+      setRequests((rs) => rs.filter((x) => x.id !== r.id));
+      tell("Taken down.");
+    } catch (err) { fail(err, "Could not take that down. Try again in a moment."); }
+  };
+
+  // ---------- what a note can do ----------
+  const patch = (id: string, change: Partial<Listing>) => {
+    const apply = (ls: Listing[]) => ls.map((l) => (l.id === id ? { ...l, ...change } : l));
+    all.current = apply(all.current);
+    setListings(apply);
+  };
+  const siteUrl = `${window.location.origin}${window.location.pathname}`;
+  const actions: GigActions = {
+    async contact(l) {
+      const r = await api.contact(l.id);
+      patch(l.id, { interest: r.interest });
+      return r.whatsappUrl;
+    },
+    /** Reuse this browser's code for the gig if it is still good, else make one. */
+    async code(l): Promise<HandshakeCode> {
+      const stored = codes()[l.id];
+      if (stored) {
+        try { return { code: stored, status: (await api.handshakeStatus(stored)).status }; } catch { /* expired: make a fresh one */ }
+      }
+      const fresh = await api.handshake(l.id);
+      write("hb-handshakes", { ...codes(), [l.id]: fresh.code });
+      return fresh;
+    },
+    async check(code) { return (await api.handshakeStatus(code)).status; },
+    async review(l, code, rating, text) {
+      await api.review(l.id, code, rating, text);
+      tell("Review posted. Thanks for keeping the board honest.");
+    },
+    async confirm(l, code) {
+      const r = await api.confirmHandshake(l.id, code, tokens()[l.id] ?? "");
+      patch(l.id, { completedJobs: r.completedJobs });
+      setGigId("");
+      setMe(false);
+      setSeal({ listing: l, code, side: "seller", jobs: r.completedJobs });
+    },
+    async report(l, reason) {
+      await api.report(l.id, reason);
+      tell("Report sent. Thanks, the admin will take a look.");
+    },
+    async share(l) {
+      const url = `${siteUrl}?gig=${l.id}`;
+      const text = `${l.title}, ${naira(l.price)} on HustleBoard`;
+      try {
+        if (navigator.share) await navigator.share({ title: "HustleBoard", text, url });
+        else { await navigator.clipboard.writeText(`${text}\n${url}`); tell("Share link copied. Paste it anywhere."); }
+      } catch { /* they closed the share sheet */ }
+    },
+    flyer(l) { void downloadFlyer(l, siteUrl).then(() => tell("Flyer saved. Post it on your Status."), (e) => fail(e, "Could not make the flyer.")); },
+    async copyEditLink(l) {
+      const token = tokens()[l.id];
+      if (!token) return tell("This gig is on your Google account, so sign in on any phone to edit it.");
+      try {
+        await navigator.clipboard.writeText(`${siteUrl}?manage=${l.id}&token=${token}`);
+        tell("Private edit link copied. Keep it secret: anyone with it can edit this gig.");
+      } catch { fail(null, "Could not copy. Your edit access is saved in this browser."); }
+    },
+    edit(l) {
+      setGigId("");
+      setMe(false);
+      setPosting({
+        editingId: l.id,
+        form: {
+          title: l.title, category: l.category, price: String(l.price), description: l.description, seller: l.seller,
+          whatsapp: "", location: l.location, department: l.department ?? "", level: l.level ?? "", matric: "",
         },
       });
-      google.accounts.id.renderButton(googleBtnRef.current, {
-        theme: "outline", size: "medium", text: "signin_with", shape: "pill",
-      });
-      if (promptBtnRef.current) {
-        google.accounts.id.renderButton(promptBtnRef.current, {
-          theme: "filled_green", size: "large", text: "continue_with", shape: "pill", width: 280,
-        });
-      }
-    };
-    document.head.appendChild(script);
-    return () => { script.remove(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, showSignInPrompt]);
-  const [reportingId, setReportingId] = useState("");
-  const [reportReason, setReportReason] = useState("");
-  const [sendingReport, setSendingReport] = useState(false);
-  const [highlightId, setHighlightId] = useState("");
-  const [maxPrice, setMaxPrice] = useState("");
-  const [tab, setTab] = useState<"gigs" | "needs">("gigs");
-  // Two pages, hash-routed so Vercel needs no rewrites:
-  // #/ is the homepage, #/board is the dashboard.
-  const routeFromHash = (): "home" | "board" | "me" =>
-    window.location.hash.startsWith("#/board") ? "board"
-    : window.location.hash.startsWith("#/me") ? "me" : "home";
-  const [route, setRoute] = useState<"home" | "board" | "me">(routeFromHash());
-  useEffect(() => {
-    const onHash = () => {
-      setRoute(routeFromHash());
-      window.scrollTo({ top: 0 });
-    };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-  const goBoard = () => { window.location.hash = "#/board"; };
-  // Scroll reveal: sections and cards rise in once, staggered by CSS.
-  useEffect(() => {
-    const els = document.querySelectorAll(".reveal:not(.in)");
-    const io = new IntersectionObserver(
-      (entries) => entries.forEach((e) => {
-        if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
-      }),
-      { threshold: 0.12 },
-    );
-    els.forEach((el) => io.observe(el));
-    return () => io.disconnect();
-  });
-  const [requests, setRequests] = useState<GigRequest[]>([]);
-  const [showRequestForm, setShowRequestForm] = useState(false);
-  const [requestForm, setRequestForm] = useState(EMPTY_NEED);
-  const [editingId, setEditingId] = useState("");
-  const [handshake, setHandshake] = useState<{ listingId: string; code: string; status: string } | null>(null);
-  const [confirmCode, setConfirmCode] = useState("");
-  const [reviewForm, setReviewForm] = useState({ rating: 5, text: "" });
-  const manageTokens = (): Record<string, string> => {
-    try { return JSON.parse(localStorage.getItem("hb-manage") ?? "{}"); } catch { return {}; }
-  };
-  const saveToken = (id: string, token: string) => {
-    localStorage.setItem("hb-manage", JSON.stringify({ ...manageTokens(), [id]: token }));
-  };
-  const [adminReports, setAdminReports] = useState<
-    { id: string; title: string; seller: string; reports: number; reportDetails: { reason: string; at: string }[] }[] | null
-  >(null);
-  // Admin panel is unlisted: it opens only via the #/admin address.
-  const [showAdmin, setShowAdmin] = useState(window.location.hash === "#/admin");
-  useEffect(() => {
-    const onHash = () => setShowAdmin(window.location.hash === "#/admin");
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-  const [form, setForm] = useState(EMPTY_FORM);
-
-  // Notes glide to their new place when the filter, search or sort changes.
-  const showListings = useCallback((next: Listing[]) => {
-    const before = shown.current.map((l) => l.id).join();
-    const changed = before !== "" && before !== next.map((l) => l.id).join();
-    shown.current = next;
-    const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
-    if (changed && !reduced && doc.startViewTransition) {
-      doc.startViewTransition(() => flushSync(() => setListings(next)));
-    } else {
-      setListings(next);
-    }
-  }, [reduced]);
-
-  const load = useCallback(async () => {
-    try {
-      const parsed = parseSearch(search);
-      const [health, cats, data, reqs] = await Promise.all([
-        api.health(),
-        api.categories(),
-        api.list({
-          search: parsed.search,
-          category: category || parsed.category,
-          sort,
-          maxPrice: maxPrice || parsed.maxPrice,
-        }),
-        api.requests().catch(() => ({ count: 0, requests: [] })),
-      ]);
-      setApiState(health.status === "ok" ? "online" : "offline");
-      setCategories(cats.categories);
-      if (!search && !category && !maxPrice && sort === "new") setFeatured(data.listings);
-      showListings(data.listings);
-      setRequests(reqs.requests);
-      setError("");
-    } catch {
-      // Render's free tier sleeps when idle; the first request can take a
-      // while or fail while the container wakes. Say so, offer a retry.
-      setApiState("offline");
-      setError(
-        "Can't reach the backend yet. On Render's free tier it sleeps when idle, so give it a few seconds and retry.",
-      );
-    }
-  }, [search, category, sort, maxPrice, showListings]);
-
-  useEffect(() => {
-    const t = setTimeout(load, 250);
-    return () => clearTimeout(t);
-  }, [load]);
-
-  // Notes drop in one by one on the first load only.
-  useEffect(() => {
-    if (apiState !== "online" || settled) return;
-    const id = setTimeout(() => setSettled(true), 1400);
-    return () => clearTimeout(id);
-  }, [apiState, settled]);
-
-  useEffect(() => {
-    if (slip && !slipRef.current?.open) slipRef.current?.showModal();
-  }, [slip]);
-
-  // Hero: cycle through every verb. When a category has a gig, its note
-  // hangs beside the verb; when it does not, the note invites the first post.
-  const pairs = VERBS.map((v) => ({
-    ...v,
-    listing: featured.find((l) => l.category === v.category) ?? null,
-  }));
-  const [turn, setTurn] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const [hovering, setHovering] = useState(false);
-  const current = pairs.length ? pairs[turn % pairs.length] : null;
-  useEffect(() => {
-    if (route !== "home" || paused || hovering || reduced || pairs.length < 2) return;
-    const id = setInterval(() => setTurn((t) => t + 1), 3600);
-    return () => clearInterval(id);
-  }, [route, paused, hovering, reduced, pairs.length]);
-
-  useEffect(() => {
-    if (!notice) return;
-    const id = setTimeout(() => setNotice(""), 4500);
-    return () => clearTimeout(id);
-  }, [notice]);
-  useEffect(() => {
-    if (!error || apiState === "offline") return;
-    const id = setTimeout(() => setError(""), 6000);
-    return () => clearTimeout(id);
-  }, [error, apiState]);
-  const scrollToId = (id: string) =>
-    setTimeout(() =>
-      document.getElementById(id)?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" }), 60);
-
-  async function onSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    setNotice("");
-    try {
-      if (editingId) {
-        await api.update(editingId, manageTokens()[editingId], { ...form, price: Number(form.price) });
-        setEditingId("");
-        setNotice("Your gig is updated.");
-      } else {
-        const created = await api.create({ ...form, price: Number(form.price) });
-        if (created.manageToken) saveToken(created.id, created.manageToken);
-        setPinnedId(created.id);
-        setNotice("Pinned. Your gig is live on the board. This browser can edit or delete it anytime."); api.me().then((me) => setMyIds(me.myListings)).catch(() => {});
-      }
-      setForm(EMPTY_FORM);
-      setShowForm(false);
-      setSearch("");
-      setCategory("");
-      setMaxPrice("");
-      setSort("new");
-      await load();
-      scrollToId("notes");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not post that gig.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function contact(listing: Listing) {
-    setNotice("");
-    const first = !asked.includes(listing.id);
-    if (first) setTearingId(listing.id);
-    try {
-      const [result] = await Promise.all([api.contact(listing.id), wait(first && !reduced ? 480 : 0)]);
-      const update = (ls: Listing[]) =>
-        ls.map((l) => (l.id === listing.id ? { ...l, interest: result.interest } : l));
-      shown.current = update(shown.current);
-      setListings(update);
-      if (first) {
-        setAsked((ids) => [...ids, listing.id]);
-        try { localStorage.setItem("hb-asked", JSON.stringify([...asked, listing.id])); } catch { /* just not remembered */ }
-      }
-      setHandshake(null);
-      // WhatsApp opens from a real link on the slip, so no popup to block,
-      // and the buyer sees the handshake code before leaving the page.
-      setSlip({ title: `${listing.title}, ${naira(listing.price)}`, who: listing.seller, whatsappUrl: result.whatsappUrl, listing });
-      await openHandshake(listing);
-    } catch {
-      setError("Could not reach the seller right now. Try again in a moment.");
-    } finally {
-      setTearingId("");
-    }
-  }
-
-  const closeSlip = () => slipRef.current?.close();
-
-  async function copyEditLink(listing: Listing) {
-    const token = manageTokens()[listing.id];
-    if (!token) return;
-    const url = `${window.location.origin}${window.location.pathname}?manage=${listing.id}&token=${token}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setNotice("Private edit link copied. Keep it secret, anyone with it can edit this gig.");
-    } catch {
-      setError("Could not copy. Your edit access is saved in this browser.");
-    }
-  }
-
-  async function contactRequest(request: GigRequest) {
-    try {
-      const result = await api.requestContact(request.id);
-      setRequests((rs) => rs.map((r) => (r.id === request.id ? { ...r, responses: result.responses } : r)));
-      setHandshake(null);
-      setSlip({ title: `${request.title}, budget ${naira(request.budget)}`, who: request.buyer, whatsappUrl: result.whatsappUrl });
-    } catch {
-      setError("Could not reach them right now. Try again in a moment.");
-    }
-  }
-
-  async function submitRequest(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const created = await api.createRequest({
-        ...requestForm,
-        budget: Number(requestForm.budget),
-        hours: Number(requestForm.hours),
-      });
-      if (created.manageToken) saveToken(created.id, created.manageToken);
-      setRequestForm(EMPTY_NEED);
-      setShowRequestForm(false);
-      setNotice("Your request is live. Sellers can now tap to chat you.");
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not post that request.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function startEdit(listing: Listing) {
-    setEditingId(listing.id);
-    setForm({
-      title: listing.title, category: listing.category, price: String(listing.price),
-      description: listing.description, seller: listing.seller,
-      whatsapp: "", location: listing.location,
-      department: listing.department ?? "", level: listing.level ?? "", matric: "",
-    });
-    setShowForm(true);
-    setTab("gigs");
-    if (route !== "board") goBoard();
-    setTimeout(() => scrollToId("post"), 60);
-    setNotice("Editing your gig. Re-enter your WhatsApp number to save.");
-  }
-
-  /** Reuse this browser's code for the gig if it is still valid, else make one. */
-  async function openHandshake(listing: Listing) {
-    const stored = storedCodes()[listing.id];
-    if (stored) {
+    },
+    async remove(l) {
       try {
-        const status = await api.handshakeStatus(stored);
-        setHandshake({ listingId: listing.id, code: stored, status: status.status });
-        return;
-      } catch { /* stale code, make a fresh one below */ }
-    }
+        if (isMine(l.id)) await api.remove(l.id, tokens()[l.id] ?? "");
+        else await api.remove(l.id, adminKey, true);
+        setGigId("");
+        all.current = all.current.filter((x) => x.id !== l.id);
+        setListings((ls) => ls.filter((x) => x.id !== l.id));
+        setMyIds((ids) => ids.filter((x) => x !== l.id));
+        tell("Gig taken off the board.");
+      } catch (err) { fail(err, "Could not remove that gig."); }
+    },
+  };
+
+  const sealBuyer = async (l: Listing, code: string) => {
+    setGigId("");
+    setSeal({ listing: l, code, side: "buyer", jobs: Math.max(1, l.completedJobs) });
+    // The seller's tap may have raised the count since this page last loaded.
     try {
-      const result = await api.handshake(listing.id);
-      localStorage.setItem("hb-handshakes", JSON.stringify({ ...storedCodes(), [listing.id]: result.code }));
-      setHandshake({ listingId: listing.id, code: result.code, status: result.status });
-    } catch {
-      setHandshake({ listingId: listing.id, code: "", status: "failed" });
-    }
-  }
+      const fresh = (await api.list({})).listings.find((x) => x.id === l.id);
+      if (fresh) { patch(l.id, fresh); setSeal((s) => s && { ...s, jobs: Math.max(1, fresh.completedJobs) }); }
+    } catch { /* the count catches up on the next load */ }
+  };
+  const endSeal = () => {
+    const l = seal!.listing;
+    setSeal(null);
+    travel("board", true);
+    setTimeout(() => {
+      setDone(l.id);
+      board.current?.jolt(0.5);
+      board.current?.nudge(l.id, 200);
+    }, calm() ? 0 : 500);
+    setTimeout(() => setDone(""), 6000);
+    void load();
+  };
 
-  async function startHandshake(listing: Listing) {
-    setHandshake(null);
-    setSlip({ title: `${listing.title}, ${naira(listing.price)}`, who: listing.seller, whatsappUrl: "", listing });
-    await openHandshake(listing);
+  // ---------- moving around ----------
+  const boardTop = () => (document.getElementById("board")?.offsetTop ?? 0) + 70;
+  function travel(to: Place, near = false) {
+    const el = document.getElementById(to);
+    const y = to === "top" ? 0 : to === "board" ? boardTop() : (el?.getBoundingClientRect().top ?? 0) + scrollY;
+    if (calm()) return scrollTo(0, y);
+    if (to === "board" && scrollY < innerHeight * 0.5) {
+      // From the headline, ride the scroll so the notes can be seen flying in.
+      const a = scrollY;
+      const t0 = performance.now();
+      const ride = (t: number) => {
+        const q = clamp((t - t0) / 1900);
+        scrollTo(0, mix(a, y, q < 0.5 ? 2 * q * q : 1 - Math.pow(-2 * q + 2, 2) / 2));
+        if (q < 1) requestAnimationFrame(ride);
+      };
+      requestAnimationFrame(ride);
+    } else if (near || Math.abs(y - scrollY) < innerHeight * 0.8) scrollTo({ top: y, behavior: "smooth" });
+    else void curtain.current?.cover(() => scrollTo(0, y));
   }
-
-  async function checkHandshake() {
-    if (!handshake) return;
-    setSlipNote("");
-    try {
-      const result = await api.handshakeStatus(handshake.code);
-      setHandshake({ ...handshake, status: result.status });
-      if (result.status === "pending") setSlipNote("Not confirmed yet. Give the seller the code to enter.");
-    } catch {
-      setSlipNote("Could not check that code. Try again in a moment.");
-    }
-  }
-
-  async function confirmHandshake(listing: Listing) {
-    try {
-      const result = await api.confirmHandshake(listing.id, confirmCode.trim(), manageTokens()[listing.id]);
-      setConfirmCode("");
-      setNotice(`Handshake confirmed. ${result.completedJobs} job${result.completedJobs === 1 ? "" : "s"} completed on your badge.`);
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "That code did not work.");
-    }
-  }
-
-  async function submitReview(listing: Listing) {
-    if (!handshake) return;
-    try {
-      await api.review(listing.id, handshake.code, reviewForm.rating, reviewForm.text);
-      closeSlip();
-      setReviewForm({ rating: 5, text: "" });
-      setNotice("Review posted. Thanks for keeping the board honest.");
-      await load();
-    } catch (err) {
-      setSlipNote(err instanceof Error ? err.message : "Could not post that review.");
-    }
-  }
-
-  async function report(listing: Listing) {
-    const reason = reportReason.trim();
-    if (reason.length < 3) {
-      setError("Tell us what happened, in a few words, so the admin knows the offense.");
-      return;
-    }
-    setSendingReport(true);
-    try {
-      await api.report(listing.id, reason);
-      setReportingId("");
-      setReportReason("");
-      setNotice("Report sent with your reason. Thanks, the admin will take a look.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not send that report. Try again in a moment.");
-    } finally {
-      setSendingReport(false);
-    }
-  }
-
-  async function loadReports() {
-    try {
-      const data = await api.adminReports(adminKey);
-      setAdminReports(data.listings);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load reports.");
-    }
-  }
-
-  async function remove(listing: Listing) {
-    try {
-      const token = manageTokens()[listing.id];
-      if (token) await api.remove(listing.id, token);
-      else await api.remove(listing.id, adminKey, true);
-      showListings(shown.current.filter((l) => l.id !== listing.id));
-      setFeatured((ls) => ls.filter((l) => l.id !== listing.id));
-      setNotice("Listing removed.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not remove that listing.");
-    }
-  }
-
-  // Private edit link: ?manage=<id>&token=<token> saves the token to this
-  // browser, then cleans the URL so the secret does not sit in history.
+  const visit = (where: string) => {
+    setAdmin(where === "admin");
+    if (where === "me") openMe();
+    else if (where === "admin") setTimeout(() => travel("foot"), 50);
+    else travel((["board", "need", "how"].includes(where) ? where : "top") as Place);
+  };
+  const go = (where: string) => {
+    if (where !== "me" && address() !== where) history.pushState(null, "", `#/${where}`);
+    visit(where);
+  };
+  const visitNow = useRef(visit);
+  visitNow.current = visit;
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const manageId = params.get("manage");
-    const token = params.get("token");
-    if (manageId && token) {
-      saveToken(manageId, token);
-      setNotice("Edit access saved on this browser. You can edit or delete that gig here.");
-      params.delete("manage");
-      params.delete("token");
-      const query = params.toString();
-      window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}#/board`);
-      setRoute("board");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    history.scrollRestoration = "manual";
+    const onMove = () => visitNow.current(address());
+    addEventListener("popstate", onMove);
+    return () => removeEventListener("popstate", onMove);
   }, []);
 
-  const storedCodes = (): Record<string, string> => {
-    try { return JSON.parse(localStorage.getItem("hb-handshakes") ?? "{}"); } catch { return {}; }
-  };
-
-  // Deep link: ?gig=<id> scrolls to and highlights that listing.
+  // Private edit link: ?manage=<id>&token=<token> is saved to this browser,
+  // then the secret is taken out of the address bar.
   useEffect(() => {
-    const gig = new URLSearchParams(window.location.search).get("gig");
-    if (!gig || listings.length === 0 || linkedGigDone.current) return;
-    if (route !== "board") { goBoard(); return; }
-    const el = document.getElementById(`gig-${gig}`);
-    if (el) {
-      linkedGigDone.current = true;
-      showGig(gig);
-    }
+    const q = new URLSearchParams(window.location.search);
+    const id = q.get("manage");
+    const token = q.get("token");
+    if (!id || !token) return;
+    saveToken(id, token);
+    tell("Edit access saved on this browser. Open your gig to edit it.");
+    q.delete("manage");
+    q.delete("token");
+    history.replaceState(null, "", `${window.location.pathname}${String(q) && `?${q}`}#/board`);
+  }, []);
+
+  const onOpen = (withLight: boolean) => {
+    opened.current = true;
+    // The light can come back in the instant between the two checks.
+    if (!withLight && lightNow.current === "on" && !calm()) void upNepa().then(() => board.current?.jolt());
+    if (address()) visitNow.current(address());
+  };
+
+  // Shared gig: ?gig=<id> goes to the board and opens that note, once.
+  const linked = useRef(new URLSearchParams(window.location.search).get("gig"));
+  useEffect(() => {
+    if (!linked.current || light !== "on") return;
+    const id = linked.current;
+    linked.current = null;
+    if (!listings.some((l) => l.id === id)) { tell("That gig is no longer on the board."); return; }
+    const t = setInterval(() => {
+      if (!opened.current) return;
+      clearInterval(t);
+      travel("board");
+      setTimeout(() => setGigId(id), calm() ? 0 : 2300);
+    }, 120);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listings, route]);
+  }, [light, listings]);
 
-  async function share(listing: Listing) {
-    const url = `${window.location.origin}${window.location.pathname}?gig=${listing.id}`;
-    const text = `${listing.title} - ${naira(listing.price)} on HustleBoard`;
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: "HustleBoard", text, url });
-      } else {
-        await navigator.clipboard.writeText(`${text}\n${url}`);
-        setNotice("Share link copied. Paste it anywhere.");
-      }
-    } catch {
-      // User cancelled the share sheet; nothing to do.
-    }
-  }
+  // ---------- the board ----------
+  useLayoutEffect(() => {
+    const b = new Board(grid.current!, back.current!, front.current!);
+    board.current = b;
+    return () => { b.destroy(); board.current = null; };
+  }, []);
+  const spots = useMemo(() => {
+    if (!plain) return [];
+    const taken = new Set(listings.map((l) => l.category));
+    return categories.filter((c) => OPEN[c] && !taken.has(c)).slice(0, Math.max(0, 8 - listings.length));
+  }, [plain, listings, categories]);
+  const onBoard = `${listings.map((l) => l.id)}|${spots}`;
+  useLayoutEffect(() => {
+    board.current?.sync(thrown.current);
+    thrown.current = null;
+  }, [onBoard, listings, light]);
 
-  /** Go to one note on the board and light it up for a moment. */
-  function showGig(id: string) {
-    setTab("gigs");
-    if (route !== "board") goBoard();
-    setHighlightId(id);
-    setTimeout(() =>
-      document.getElementById(`gig-${id}`)?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" }), 80);
-    setTimeout(() => setHighlightId(""), 3500);
-  }
-
-  const openPost = () => {
-    if (!user) {
-      setShowSignInPrompt(true);
-      return;
-    }
-    if (category && !editingId) setForm((f) => ({ ...f, category }));
-    setTab("gigs");
-    setShowForm(true);
-    if (route !== "board") goBoard();
-    scrollToId("post");
-  };
-
-  const closeForm = () => {
-    setShowForm(false);
-    if (editingId) {
-      setEditingId("");
-      setForm(EMPTY_FORM);
-    }
-  };
-
-  const field = (name: keyof typeof EMPTY_FORM) => ({
-    value: form[name],
-    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
-      setForm({ ...form, [name]: e.target.value }),
-  });
-  const needField = (name: keyof typeof EMPTY_NEED) => ({
-    value: requestForm[name],
-    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
-      setRequestForm({ ...requestForm, [name]: e.target.value }),
-  });
-  const tokens = manageTokens();
-  const offlineBoard = apiState === "offline" && listings.length === 0;
+  const gig = listings.find((l) => l.id === gigId) ?? all.current.find((l) => l.id === gigId);
+  const mineList = useMemo(
+    () => [...new Map([...all.current, ...listings].map((l) => [l.id, l])).values()].filter((l) => myIds.includes(l.id)),
+    [listings, myIds],
+  );
+  const empty = light === "on" && !listings.length && !spots.length;
 
   return (
     <>
-      <nav className="nav">
-        <div className="wrap nav-row">
-          <a className="logo" href="#/" aria-label="HustleBoard, home"><Logo /></a>
-          <div className="nav-links">
-            <a href="#/" aria-current={route === "home" ? "page" : undefined}>Home</a>
-            <a href="#/board" aria-current={route === "board" ? "page" : undefined}>The board</a>
-            {user && <a href="#/me" aria-current={route === "me" ? "page" : undefined}>My gigs</a>}
-          </div>
-          {apiState !== "online" && (
-            <div className={`api-pill ${apiState}`}>
-              <span className="dot" />
-              {apiState === "checking" ? "Waking the board..." : "Board unreachable"}
-            </div>
-          )}
-          {user ? (
-            <span className="user-chip">
-              {user.picture && <img src={user.picture} alt="" referrerPolicy="no-referrer" />}
-              <span>{user.name.split(" ")[0] || user.email}</span>
-              <button className="quiet nav-signout" onClick={signOut}>Sign out</button>
-            </span>
-          ) : (
-            <div ref={googleBtnRef} className="google-btn" />
-          )}
-          <button className="primary nav-cta" onClick={openPost}>Post your gig</button>
-        </div>
-      </nav>
+      <Curtain ref={curtain} ready={light === "on"} failed={light === "off"} onOpen={onOpen} />
+      <Nav
+        light={light} user={user} sound={sound}
+        onSound={() => { setSound(!sound); setSoundOn(!sound); }}
+        onGo={go} onPost={() => openPost()} onRetry={retry}
+      />
 
-      {route === "home" && (
-        <>
-          <header className="hero wrap">
-            <div>
-              <h1>
-                Find a student<br />
-                who can{" "}
-                <span className="verb-line">
-                  <span key={current?.verb ?? "do it"} className="verb" aria-label={current?.verb ?? "do it"}>
-                    {(current?.verb ?? "do it").split("").map((ch, i) => (
-                      <span key={i} className="verb-ch" style={{ animationDelay: `${i * 45}ms` }} aria-hidden="true">{ch === " " ? "\u00A0" : ch}</span>
-                    ))}
-                  </span>.
-                </span>
-              </h1>
-              <p className="hero-sub">
-                Find who can do it, chat on WhatsApp, and agree directly.
-                No commission, and numbers stay hidden until you tap.
-              </p>
-              <div className="hero-ctas">
-                <a className="primary cta-link" href="#/board">Browse the board</a>
-                <button className="ghost" onClick={openPost}>Post your gig</button>
-              </div>
-            </div>
-            <div
-              className="hero-note"
-              onMouseEnter={() => setHovering(true)}
-              onMouseLeave={(e) => { setHovering(false); e.currentTarget.style.setProperty("--tilt-x", "0deg"); e.currentTarget.style.setProperty("--tilt-y", "0deg"); }}
-              onPointerMove={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                const x = (e.clientX - r.left) / r.width - 0.5;
-                const y = (e.clientY - r.top) / r.height - 0.5;
-                e.currentTarget.style.setProperty("--tilt-y", `${(x * 14).toFixed(2)}deg`);
-                e.currentTarget.style.setProperty("--tilt-x", `${(-y * 12).toFixed(2)}deg`);
-              }}
-            >
-              {current ? (
-                <>
-                  {current.listing ? (
-                    <button
-                      key={current.category}
-                      className="note hanging"
-                      data-cat={current.category}
-                      onClick={() => showGig(current.listing!.id)}
-                    >
-                      <NoteFace listing={current.listing}>
-                        <span className="see-more">See this gig</span>
-                      </NoteFace>
-                    </button>
-                  ) : apiState !== "online" ? (
-                    <div className="note hanging invite"><strong>Waking the board...</strong><span>Real gigs are loading.</span></div>
-                  ) : (
-                    <button
-                      key={current.category}
-                      className="note hanging invite"
-                      data-cat={current.category}
-                      onClick={openPost}
-                    >
-                      <span className="tag">{current.category}</span>
-                      <strong>No {current.category} gig yet.</strong>
-                      <span>Be the first name students see here.</span>
-                      <span className="see-more">Post your gig</span>
-                    </button>
-                  )}
-                  {!reduced && pairs.length > 1 && (
-                    <button className="pause" onClick={() => setPaused((p) => !p)}>
-                      {paused ? "Play" : "Pause"}
-                    </button>
-                  )}
-                </>
-              ) : (
-                <Mark state={apiState === "checking" ? "gripping" : "locked"} size={220} />
-              )}
-            </div>
-          </header>
+      <div className="shot" id="top">
+        <Hero live={light === "on"}>
+          <button className="b" onClick={() => go("board")}>Browse the board</button>
+          <button className="b g" onClick={() => openPost("")}>Post your gig</button>
+        </Hero>
 
-          <div className="marquee" aria-hidden="true">
-            <div className="marquee-track">
-              {[0, 1].map((n) => (
-                <span key={n}>Braids ✦ Design ✦ Repairs ✦ Tutoring ✦ Printing ✦ Photography ✦ Food ✦ No commission ✦ Numbers hidden until you tap ✦&nbsp;</span>
+        <section id="board">
+          <div className="bg" />
+          <Duo />
+          <div className="w">
+            <div className="hd">
+              <h2>The board</h2>
+              <p>Real gigs from ACU students. Tap a note to turn it over, then tear off the strip to chat.</p>
+            </div>
+            <div className="find" role="search">
+              <input type="search" aria-label="Search gigs" placeholder="Try: braids under 8k" value={search} onChange={(e) => setSearch(e.target.value)} />
+              <select aria-label="Highest price" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)}>
+                <option value="">Any price</option><option value="3000">Up to ₦3k</option><option value="5000">Up to ₦5k</option>
+                <option value="10000">Up to ₦10k</option><option value="20000">Up to ₦20k</option>
+              </select>
+              <select aria-label="Sort gigs" value={sort} onChange={(e) => setSort(e.target.value)}>
+                <option value="new">Newest</option><option value="price-asc">Price: low to high</option><option value="price-desc">Price: high to low</option>
+              </select>
+            </div>
+            <div className="chips" role="group" aria-label="Category">
+              {["", ...categories].map((c) => (
+                <button key={c || "all"} aria-pressed={category === c} onClick={() => setCategory(category === c ? "" : c)}>{c || "All"}</button>
               ))}
             </div>
-          </div>
-
-          <section className="board">
-            <div className="wrap">
-              <div className="board-head reveal">
-                <div>
-                  <h2>Fresh on the board</h2>
-                  <p>Real gigs from students around campus, newest first.</p>
-                </div>
-                {featured.length > 0 && <a className="sun cta-link" href="#/board">See all gigs</a>}
-              </div>
-              <div className={`notes featured${settled ? "" : " first-load"}`}>
-                {apiState === "checking" && <Waking />}
-                {offlineBoard && <Offline onRetry={load} />}
-                {featured.slice(0, 3).map((l, i) => (
-                  <button
-                    key={l.id}
-                    className="note"
-                    data-cat={l.category}
-                    style={noteStyle(l.id, i)}
-                    onClick={() => showGig(l.id)}
-                  >
-                    <NoteFace listing={l}><span className="see-more">See this gig</span></NoteFace>
-                  </button>
-                ))}
-                {apiState === "online" && featured.length === 0 && (
-                  <button className="empty" onClick={openPost}>
-                    <strong>The board is open</strong>
-                    <span>Be the first name students see. Pin your gig in under a minute.</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </section>
-
-          <section className="how wrap" id="how">
-            <h2>How it works</h2>
-            <div className="steps reveal">
-              <article>
-                <div className="step-top"><Mark state="open" size={46} /><span className="step-num">1</span></div>
-                <h3>Post or browse</h3>
-                <p>Sellers pin a gig with a price in naira. Buyers search by skill, category or budget.</p>
-              </article>
-              <article>
-                <div className="step-top"><Mark state="near" size={46} /><span className="step-num">2</span></div>
-                <h3>Chat on WhatsApp</h3>
-                <p>Tear off a slip to get the seller's WhatsApp and your own 4-digit handshake code.</p>
-              </article>
-              <article>
-                <div className="step-top"><Mark state="locked" size={46} /><span className="step-num">3</span></div>
-                <h3>Meet, pay, shake on it</h3>
-                <p>Meet in public and pay after delivery where possible. Give the seller your code, then leave a verified review.</p>
-              </article>
-            </div>
-          </section>
-        </>
-      )}
-
-      {route === "board" && (
-        <section className="board">
-          <div className="wrap">
-            <div className="board-head reveal">
-              <div>
-                <h1 className="board-title">The board</h1>
-                <p>Every note here is real, pinned by a student you can chat with. Meet in public, pay after delivery where possible.</p>
-              </div>
-              {tab === "gigs" ? (
-                <button className="sun" onClick={() => (showForm ? closeForm() : openPost())}>
-                  {showForm ? "Close form" : "Post your gig"}
+            <main id="grid" ref={grid}>
+              <svg id="back" ref={back} aria-hidden="true" />
+              <svg id="front" ref={front} aria-hidden="true" />
+              {listings.map((l) => (
+                <button key={l.id} id={`gig-${l.id}`} data-card={l.id} className="n" data-k={l.category} style={tint(l.category)} onClick={() => setGigId(l.id)}>
+                  <NoteFace title={l.title} category={l.category} price={l.price} seller={l.seller} jobs={l.completedJobs} rating={l.rating} />
+                  {done === l.id && <span className="stp slam">Job done</span>}
                 </button>
-              ) : (
-                <button className="sun" onClick={() => setShowRequestForm((v) => !v)}>
-                  {showRequestForm ? "Close form" : "Post what you need"}
-                </button>
-              )}
-            </div>
-
-            <div className="tabs">
-              <button aria-pressed={tab === "gigs"} onClick={() => setTab("gigs")}>Gigs on offer</button>
-              <button aria-pressed={tab === "needs"} onClick={() => setTab("needs")}>
-                I need...{requests.length > 0 && <span className="tab-count">{requests.length}</span>}
-              </button>
-            </div>
-
-            {tab === "gigs" && showForm && (
-              <div className="post-area" id="post">
-                <form className="form" onSubmit={onSubmit}>
-                  <h2>{editingId ? "Edit your note" : "Write your note"}</h2>
-                  <div className="form-grid">
-                    <label>
-                      What do you offer?
-                      <input required maxLength={90} placeholder="e.g. Logo and flyer design" {...field("title")} />
-                    </label>
-                    <label>
-                      Category
-                      <select {...field("category")}>
-                        {categories.map((c) => <option key={c} value={c}>{c}</option>)}
-                      </select>
-                    </label>
-                    <label>
-                      Price in naira
-                      <input required type="number" inputMode="numeric" min={1} placeholder="5000" {...field("price")} />
-                    </label>
-                    <label>
-                      Your name
-                      <input required placeholder="e.g. Ade" {...field("seller")} />
-                    </label>
-                    <label>
-                      WhatsApp number
-                      <input required type="tel" placeholder="0803 123 4567" {...field("whatsapp")} />
-                    </label>
-                    <label>
-                      Location on campus
-                      <input placeholder="e.g. Hostel area, school gate" {...field("location")} />
-                    </label>
-                    <label>
-                      Department (optional)
-                      <input placeholder="e.g. Computer Science" {...field("department")} />
-                    </label>
-                    <label>
-                      Level (optional)
-                      <select {...field("level")}>
-                        <option value="">Prefer not to say</option>
-                        {["100", "200", "300", "400", "500", "600"].map((l) => (
-                          <option key={l} value={l}>{l} level</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="wide">
-                      Description
-                      <textarea
-                        required
-                        maxLength={400}
-                        rows={3}
-                        placeholder="What exactly do you do, how fast, and what should buyers know?"
-                        {...field("description")}
-                      />
-                    </label>
-                    <label className="wide">
-                      Matric number (optional, private)
-                      <input placeholder="Never shown publicly" {...field("matric")} />
-                    </label>
-                  </div>
-                  <p className="hint">
-                    Your number stays hidden until a buyer taps Chat. Your matric
-                    number is never displayed, it only supports an identity-checked
-                    badge after the admin sees your student ID privately.
-                  </p>
-                  <button className="primary" disabled={saving}>
-                    {saving ? "Saving..." : editingId ? "Save changes" : "Pin it to the board"}
-                  </button>
-                </form>
-                <div className="preview" aria-hidden="true">
-                  <div className="note" data-cat={form.category}>
-                    <NoteFace
-                      listing={{
-                        title: form.title || "Your gig title",
-                        category: form.category,
-                        price: Number(form.price) || 0,
-                        description: form.description || "Your description shows here as you type.",
-                        seller: form.seller || "Your name",
-                        location: form.location,
-                        department: form.department,
-                        level: form.level,
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {tab === "gigs" && (
-              <>
-                <div className="filters">
-                  <div className="filter-row">
-                    <input
-                      className="search"
-                      type="search"
-                      aria-label="Search gigs"
-                      placeholder="Try: braids under 8k"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                    />
-                    <select aria-label="Maximum price" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)}>
-                      <option value="">Any price</option>
-                      <option value="3000">Up to ₦3k</option>
-                      <option value="5000">Up to ₦5k</option>
-                      <option value="10000">Up to ₦10k</option>
-                      <option value="20000">Up to ₦20k</option>
-                    </select>
-                    <select aria-label="Sort gigs" value={sort} onChange={(e) => setSort(e.target.value)}>
-                      <option value="new">Newest</option>
-                      <option value="price-asc">Price: low to high</option>
-                      <option value="price-desc">Price: high to low</option>
-                    </select>
-                  </div>
-                  <div className="chips scroller">
-                    {["", ...categories].map((c) => (
-                      <button
-                        key={c || "all"}
-                        className={category === c ? "chip active" : "chip"}
-                        aria-pressed={category === c}
-                        onClick={() => setCategory(category === c ? "" : c)}
-                      >
-                        {c || "All"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <main className={`notes${settled ? "" : " first-load"}`} id="notes">
-                  {apiState === "checking" && <Waking />}
-                  {offlineBoard && <Offline onRetry={load} />}
-                  {listings.map((l, i) => (
-                    <Note
-                      key={l.id}
-                      listing={l}
-                      index={i}
-                      fair={fairRange(listings, l.category)}
-                      asked={asked.includes(l.id)}
-                      tearing={tearingId === l.id}
-                      justPinned={pinnedId === l.id}
-                      highlighted={highlightId === l.id}
-                      reporting={reportingId === l.id}
-                      onChat={() => contact(l)}
-                    >
-                      <div className="note-links">
-                        <button onClick={() => share(l)}>Share</button>
-                        <button onClick={() => downloadFlyer(l, `${window.location.origin}${window.location.pathname}`)}>
-                          Status flyer
-                        </button>
-                        <button onClick={() => startHandshake(l)}>Job done</button>
-                        <button
-                          aria-expanded={reportingId === l.id}
-                          onClick={() => {
-                            setReportingId(reportingId === l.id ? "" : l.id);
-                            setReportReason("");
-                          }}
-                        >
-                          Report
-                        </button>
-                      </div>
-
-                      {(tokens[l.id] || myIds.includes(l.id)) && (
-                        <div className="owner-box">
-                          <strong>Your gig</strong>
-                          <div className="confirm-row">
-                            <input
-                              inputMode="numeric"
-                              maxLength={4}
-                              aria-label="Buyer's 4-digit code"
-                              placeholder="Buyer code"
-                              value={confirmCode}
-                              onChange={(e) => setConfirmCode(e.target.value)}
-                            />
-                            <button className="primary" onClick={() => confirmHandshake(l)}>Confirm job</button>
-                          </div>
-                          <div className="note-links">
-                            <button onClick={() => startEdit(l)}>Edit</button>
-                            <button onClick={() => copyEditLink(l)}>Copy edit link</button>
-                            <button className="danger" onClick={() => remove(l)}>Delete</button>
-                          </div>
-                        </div>
-                      )}
-
-                      {adminKey && !tokens[l.id] && !myIds.includes(l.id) && (
-                        <button className="danger" onClick={() => remove(l)}>Remove</button>
-                      )}
-
-                      {l.reviews.length > 0 && (
-                        <ul className="reviews">
-                          {l.reviews.slice(0, 3).map((r, n) => (
-                            <li key={n}><Stars n={r.rating} /> {r.text}</li>
-                          ))}
-                        </ul>
-                      )}
-
-                      {reportingId === l.id && (
-                        <div className="report-box">
-                          <p className="report-title">What did {l.seller} do?</p>
-                          <div className="chips">
-                            {REPORT_REASONS.map((chip) => (
-                              <button
-                                key={chip}
-                                type="button"
-                                className={reportReason === chip ? "chip active" : "chip"}
-                                onClick={() => setReportReason(chip)}
-                              >
-                                {chip}
-                              </button>
-                            ))}
-                          </div>
-                          <textarea
-                            rows={3}
-                            maxLength={300}
-                            aria-label="What happened"
-                            placeholder="Write what happened. The admin reads this before deciding."
-                            value={reportReason}
-                            onChange={(e) => setReportReason(e.target.value)}
-                          />
-                          <div className="actions">
-                            <button className="danger solid" disabled={sendingReport} onClick={() => report(l)}>
-                              {sendingReport ? "Sending..." : "Send report"}
-                            </button>
-                            <button onClick={() => setReportingId("")}>Cancel</button>
-                          </div>
-                        </div>
-                      )}
-                    </Note>
-                  ))}
-                  {apiState === "online" && listings.length === 0 && (
-                    <button className="empty" onClick={openPost}>
-                      <strong>Nothing pinned here yet</strong>
-                      <span>Post yours and be the first name students see.</span>
-                    </button>
-                  )}
-                </main>
-              </>
-            )}
-
-            {tab === "needs" && (
-              <>
-                {showRequestForm && (
-                  <form className="form need-form" onSubmit={submitRequest}>
-                    <h2>I need...</h2>
-                    <div className="form-grid">
-                      <label>
-                        What do you need?
-                        <input required maxLength={90} placeholder="e.g. Braids by Friday" {...needField("title")} />
-                      </label>
-                      <label>
-                        Category
-                        <select {...needField("category")}>
-                          {categories.map((c) => <option key={c} value={c}>{c}</option>)}
-                        </select>
-                      </label>
-                      <label>
-                        Budget in naira
-                        <input required type="number" inputMode="numeric" min={1} placeholder="7000" {...needField("budget")} />
-                      </label>
-                      <label>
-                        Needed within
-                        <select {...needField("hours")}>
-                          <option value="6">6 hours</option>
-                          <option value="24">24 hours</option>
-                          <option value="48">2 days</option>
-                          <option value="168">1 week</option>
-                        </select>
-                      </label>
-                      <label>
-                        Your name
-                        <input required placeholder="e.g. Ada, 200 level" {...needField("buyer")} />
-                      </label>
-                      <label>
-                        WhatsApp number
-                        <input required type="tel" placeholder="0803 123 4567" {...needField("whatsapp")} />
-                      </label>
-                    </div>
-                    <p className="hint">Your number stays hidden until a seller taps to chat.</p>
-                    <button className="primary" disabled={saving}>{saving ? "Posting..." : "Pin it to the board"}</button>
-                  </form>
-                )}
-                <main className="notes needs">
-                  {requests.map((r, i) => {
-                    const urgent = new Date(r.deadline).getTime() - Date.now() < 24 * 3600_000;
-                    return (
-                      <article key={r.id} className="note" data-cat={r.category} style={noteStyle(r.id, i)}>
-                        <span className="pin" aria-hidden="true" />
-                        <span className="note-top">
-                          <span className="tag">{r.category}</span>
-                          <span className={urgent ? "stamp urgent" : "stamp"}>{urgent ? "Urgent, " : ""}{timeLeft(r.deadline)}</span>
-                        </span>
-                        <strong className="note-title">{r.title}</strong>
-                        <span className="price">{naira(r.budget)} budget</span>
-                        <span className="meta">{r.buyer} · {r.responses} responded</span>
-                        {tokens[r.id] && (
-                          <div className="note-links">
-                            <button className="danger" onClick={async () => {
-                              try {
-                                await api.removeRequest(r.id, tokens[r.id]);
-                                setNotice("Request removed.");
-                                await load();
-                              } catch {
-                                setError("Could not remove that request. Try again in a moment.");
-                              }
-                            }}>Delete</button>
-                          </div>
-                        )}
-                        <div className="tear">
-                          <button className="tab" onClick={() => contactRequest(r)}>I can do it, chat</button>
-                        </div>
-                      </article>
-                    );
-                  })}
-                  {apiState === "online" && requests.length === 0 && !showRequestForm && (
-                    <button className="empty" onClick={() => setShowRequestForm(true)}>
-                      <strong>Nothing needed right now</strong>
-                      <span>Need braids, a repair, a tutor? Post it and sellers come to you.</span>
-                    </button>
-                  )}
-                </main>
-              </>
-            )}
-          </div>
-        </section>
-      )}
-
-      {route === "me" && (
-        <section className="board">
-          <div className="wrap">
-            {!user ? (
-              <div className="card empty">
-                <strong>Seller dashboard</strong>
-                <p>Sign in with Google to manage your gigs, badges and reviews.</p>
-                <button className="primary" onClick={() => setShowSignInPrompt(true)}>Sign in</button>
-              </div>
-            ) : (() => {
-              const pool = [...featured, ...listings].filter((l, i, a) => a.findIndex((x) => x.id === l.id) === i);
-              const mine = pool.filter((l) => myIds.includes(l.id));
-              const jobs = mine.reduce((sum, l) => sum + l.completedJobs, 0);
-              const asked = mine.reduce((sum, l) => sum + l.interest, 0);
-              const allReviews = mine.flatMap((l) => l.reviews.map((r) => ({ ...r, gig: l.title })));
-              const rating = allReviews.length
-                ? Math.round((allReviews.reduce((sum, r) => sum + r.rating, 0) / allReviews.length) * 10) / 10
-                : null;
-              return (
-                <>
-                  <div className="dash-head reveal">
-                    {user.picture && <img src={user.picture} alt="" className="dash-avatar" />}
-                    <div>
-                      <h2>{user.name}</h2>
-                      <p>{user.email}</p>
-                      <p className="dash-sub">
-                        {mine[0]?.department ? `${mine[0].department} · ${mine[0].level} level` : "Seller on HustleBoard"}
-                        {mine.some((l) => l.identityVerified) ? " · Identity checked" : ""}
-                      </p>
-                    </div>
-                    <button className="primary dash-post" onClick={openPost}>Post a gig</button><button className="quiet dash-signout" onClick={signOut}>Sign out</button>
-                  </div>
-                  <div className="my-stats reveal">
-                    <div><strong>{mine.length}</strong><span>gigs live</span></div>
-                    <div><strong>{jobs}</strong><span>jobs done</span></div>
-                    <div><strong>{asked}</strong><span>people asked</span></div>
-                    <div><strong>{rating ?? "-"}</strong><span>rating ({allReviews.length})</span></div>
-                  </div>
-                  {mine.length === 0 ? (
-                    <div className="card empty">
-                      <strong>No gigs attached yet.</strong>
-                      <p>Post a gig while signed in, or open your private edit link once and it attaches automatically.</p>
-                      <button className="primary" onClick={openPost}>Post your gig</button>
-                    </div>
-                  ) : (
-                    <main className="notes">
-                      {mine.map((l) => (
-                        <article key={l.id} className="note dash-note" data-cat={l.category}>
-                          <span className="tag">{l.category}</span>
-                          <h3>{l.title}</h3>
-                          <p className="price">{naira(l.price)}</p>
-                          <p className="meta">
-                            {l.completedJobs > 0 ? `✓ ${l.completedJobs} done` : "No jobs yet"}
-                            {l.interest > 0 ? ` · ${l.interest} asked` : ""}
-                            {l.rating !== null ? ` · ★ ${l.rating} (${l.reviewCount})` : ""}
-                          </p>
-                          <div className="confirm-row">
-                            <input inputMode="numeric" maxLength={4} aria-label="Buyer's 4-digit code" placeholder="Buyer code" value={confirmCode} onChange={(e) => setConfirmCode(e.target.value)} />
-                            <button className="primary" onClick={() => confirmHandshake(l)}>Confirm job</button>
-                          </div>
-                          <div className="note-links">
-                            <button onClick={() => startEdit(l)}>Edit</button>
-                            <button onClick={() => share(l)}>Share</button>
-                            <button onClick={() => downloadFlyer(l, `${window.location.origin}${window.location.pathname}`)}>Status flyer</button>
-                            <button onClick={() => showGig(l.id)}>View</button>
-                            <button className="danger" onClick={() => remove(l)}>Delete</button>
-                          </div>
-                        </article>
-                      ))}
-                    </main>
-                  )}
-                  {allReviews.length > 0 && (
-                    <div className="dash-reviews reveal">
-                      <h3>Your reviews</h3>
-                      <ul className="reviews">
-                        {allReviews.slice(0, 10).map((r, n) => (
-                          <li key={n}><Stars n={r.rating} /> {r.text} <span className="meta">on {r.gig}</span></li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </>
-              );
-            })()}
-          </div>
-        </section>
-      )}
-
-      {showSignInPrompt && !user && (
-        <div className="prompt-backdrop" onClick={() => setShowSignInPrompt(false)}>
-          <div className="prompt-card" role="dialog" aria-modal="true" aria-label="Sign in to post your gig" onClick={(e) => e.stopPropagation()}>
-            <strong>Sign in to post your gig</strong>
-            <p>
-              Sellers sign in with Google so your gigs, badges and reviews
-              stay attached to you. Buyers never need an account.
-            </p>
-            <div ref={promptBtnRef} className="prompt-google" />
-            <button className="quiet" onClick={() => setShowSignInPrompt(false)}>Not now</button>
-          </div>
-        </div>
-      )}
-
-      <footer>
-        <div className="wrap footer-grid">
-          <div>
-            <a className="logo" href="#/" aria-label="HustleBoard, home"><Logo /></a>
-            <p className="footer-tag">
-              Campus gigs by ACU students, for ACU students. Find who can do
-              it, chat on WhatsApp, and agree directly.
-            </p>
-          </div>
-          <nav className="footer-links" aria-label="Footer">
-            <a href="#/">Home</a>
-            <a href="#/board">The board</a>
-            <button className="footer-post" onClick={openPost}>Post your gig</button>
-          </nav>
-          <div className="footer-safety">
-            <strong>Stay safe</strong>
-            <p>
-              Meet in a public place on campus. Pay after delivery where
-              possible. HustleBoard never holds your money, and numbers stay
-              hidden until you tap Chat.
-            </p>
-          </div>
-        </div>
-        <div className="wrap footer-base">
-          <span>© {new Date().getFullYear()} HustleBoard</span>
-          <span>Made for Ajayi Crowther University students</span>
-        </div>
-        {showAdmin && (
-          <>
-            <input
-              className="admin-input"
-              type="password"
-              aria-label="Admin key"
-              placeholder="Admin key"
-              value={adminKey}
-              onChange={(e) => { setAdminKey(e.target.value); sessionStorage.setItem("hb-admin", e.target.value); }}
-            />
-            {adminKey && <button className="quiet" onClick={loadReports}>View reports</button>}
-            {adminKey && listings.length > 0 && (
-              <div className="admin-reports">
-                {listings.map((l) => (
-                  <article key={l.id}>
-                    <strong>{l.title}</strong> by {l.seller}
-                    
-                    {l.identityVerified ? " · identity checked" : ""}
-                    <div>
-                      <button className="quiet" onClick={async () => {
-                        try {
-                          await api.adminVerify(l.id, adminKey, !l.identityVerified);
-                          setNotice(l.identityVerified ? "Identity badge removed." : "Identity checked badge added.");
-                          load();
-                        } catch { setError("Verify failed. Check the admin key."); }
-                      }}>
-                        {l.identityVerified ? "Remove badge" : "Mark identity checked"}
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-            {adminReports !== null &&
-              (adminReports.length === 0 ? (
-                <p>No reports yet.</p>
-              ) : (
-                <div className="admin-reports">
-                  {adminReports.map((r) => (
-                    <article key={r.id}>
-                      <strong>{r.title}</strong> by {r.seller} · {r.reports} report{r.reports === 1 ? "" : "s"}
-                      <ul>
-                        {r.reportDetails.map((d, i) => (
-                          <li key={i}>
-                            {d.reason} <span>({new Date(d.at).toLocaleString()})</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </article>
-                  ))}
-                </div>
               ))}
-          </>
-        )}
-      </footer>
-
-      {route === "board" && tab === "gigs" && !showForm && !reportingId && (
-        <button className="floating-post" onClick={openPost}>Post your gig</button>
-      )}
-
-      {/* Feedback lives outside the pages, so it shows wherever the action happened. */}
-      {notice && (
-        <div className="toast" role="status">
-          <span>{notice}</span>
-          <button aria-label="Dismiss" onClick={() => setNotice("")}>×</button>
-        </div>
-      )}
-      {error && !offlineBoard && (
-        <div className="toast error-toast" role="alert">
-          <span>{error}</span>
-          {apiState === "offline" && <button onClick={load}>Retry</button>}
-          <button aria-label="Dismiss" onClick={() => setError("")}>×</button>
-        </div>
-      )}
-
-      <dialog
-        ref={slipRef}
-        className="slip"
-        aria-labelledby="slip-title"
-        onClose={() => { setSlip(null); setHandshake(null); setSlipNote(""); }}
-        onClick={(e) => e.target === e.currentTarget && closeSlip()}
-      >
-        {slip && (
-          <div className="slip-body">
-            <div className="slip-head">
-              <Mark state={slip.listing && !handshake ? "gripping" : "enter"} size={56} />
-              <div>
-                <h2 id="slip-title">
-                  {handshake?.status === "confirmed"
-                    ? `Rate ${slip.who}`
-                    : slip.whatsappUrl ? "You've got the slip" : "Job done?"}
-                </h2>
-                <p>{slip.title}<br />{slip.who}</p>
-              </div>
-            </div>
-
-            {slip.whatsappUrl && (
-              <>
-                <p className="slip-safety">Meet in a public place on campus. Pay after delivery where possible.</p>
-                <a className="primary cta-link" href={slip.whatsappUrl} target="_blank" rel="noreferrer">Open WhatsApp</a>
-              </>
-            )}
-
-            {slip.listing && !handshake && <p>Getting your handshake code...</p>}
-            {handshake?.status === "pending" && (
-              <div className="code-box">
-                <p>Your handshake code</p>
-                <p className="code" aria-label={handshake.code.split("").join(" ")}>
-                  {handshake.code.split("").map((d, i) => <span key={i}>{d}</span>)}
-                </p>
-                <p>Saved in this browser. Give it to {slip.who} only when the job is done, then you can review.</p>
-                {!slip.whatsappUrl && <button className="primary" onClick={checkHandshake}>They entered it, check</button>}
-              </div>
-            )}
-            {handshake?.status === "confirmed" && slip.listing && (
-              <div className="code-box">
-                <div className="chips">
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <button
-                      key={n}
-                      className={reviewForm.rating === n ? "chip active" : "chip"}
-                      aria-pressed={reviewForm.rating === n}
-                      aria-label={`${n} star${n === 1 ? "" : "s"}`}
-                      onClick={() => setReviewForm({ ...reviewForm, rating: n })}
-                    >
-                      {n} ★
-                    </button>
-                  ))}
+              {spots.map((c) => (
+                <button key={`open-${c}`} data-card={`open-${c}`} className="n open" style={tint(c)} onClick={() => openPost(c)}>
+                  <span className="pin" aria-hidden="true" />
+                  <small>{c}</small>
+                  <span className="big">{OPEN[c]}</span>
+                  <Doodle title="" category={c} />
+                  <span className="by">{light === "on" ? "Take this spot" : "No light yet"}</span>
+                </button>
+              ))}
+              {empty && (
+                <div className="none">
+                  <Lonely />
+                  <h3>Nobody dey here o</h3>
+                  <p>No gig matches that yet. Be the other half.</p>
+                  <button className="b s" onClick={() => openPost()}>Post this gig</button>
                 </div>
-                <textarea
-                  rows={2}
-                  maxLength={280}
-                  aria-label="Your review"
-                  placeholder="How was the work?"
-                  value={reviewForm.text}
-                  onChange={(e) => setReviewForm({ ...reviewForm, text: e.target.value })}
-                />
-                <button className="primary" onClick={() => submitReview(slip.listing!)}>Post verified review</button>
-              </div>
-            )}
-            {handshake?.status === "reviewed" && <p>You've already reviewed this job. Thanks for keeping the board honest.</p>}
-            {handshake?.status === "failed" && (
-              <p>Couldn't get your handshake code right now. Tap Job done on the note later to get it.</p>
-            )}
-            {slipNote && <p className="slip-safety" role="status">{slipNote}</p>}
-            <button className="quiet" onClick={closeSlip}>Close</button>
+              )}
+            </main>
           </div>
+        </section>
+      </div>
+
+      <Needs requests={requests} mine={(id) => Boolean(tokens()[id])} busyId={busyNeed} onContact={contactNeed} onRemove={removeNeed} onAdd={() => setNeeding(true)} />
+      <How />
+      <Foot onPost={() => openPost()}>
+        {admin && (
+          <Admin
+            adminKey={adminKey} listings={listings} reports={reports}
+            onKey={(k) => { setAdminKey(k); try { sessionStorage.setItem("hb-admin", k); } catch { /* not kept */ } }}
+            onReports={async () => { try { setReports((await api.adminReports(adminKey)).listings); } catch (e) { fail(e, "Could not load reports."); } }}
+            onVerify={async (l) => {
+              try { await api.adminVerify(l.id, adminKey, !l.identityVerified); tell(l.identityVerified ? "Badge removed." : "Identity checked badge added."); void load(); } catch (e) { fail(e, "Check the admin key."); }
+            }}
+            onRemove={(l) => void actions.remove(l)}
+          />
         )}
-      </dialog>
+      </Foot>
+
+      {gig && !seal && (
+        <GigDialog
+          key={gig.id} listing={gig} fair={fairRange(all.current, gig.category)} mine={isMine(gig.id)} admin={Boolean(adminKey)}
+          actions={actions} onSealed={(l, code) => void sealBuyer(l, code)} onClose={() => setGigId("")}
+        />
+      )}
+      {seal && (
+        <SealDialog
+          listing={seal.listing} code={seal.code} side={seal.side} jobs={seal.jobs} onDone={endSeal}
+          onReview={async (rating, text) => { await actions.review(seal.listing, seal.code, rating, text); endSeal(); }}
+        />
+      )}
+      {posting && (
+        <PostDialog initial={posting.form} editing={Boolean(posting.editingId)} categories={categories} onSubmit={submitGig} onClose={() => setPosting(null)} />
+      )}
+      {needing && <NeedDialog categories={categories} onSubmit={submitNeed} onClose={() => setNeeding(false)} />}
+      {needSlip && <NeedSlip request={needSlip.request} url={needSlip.url} onClose={() => setNeedSlip(null)} />}
+      {pass && (
+        <PassDialog
+          reason={pass.reason} signIn={signIn}
+          onDone={(u) => { const next = pass.next; setPass(null); if (u) { setUser(u); next(); } }}
+        />
+      )}
+      {me && user && (
+        <MeDialog
+          user={user} gigs={mineList} actions={actions} onPost={() => openPost("")} onSignOut={signOut} onClose={() => setMe(false)}
+          onView={(l) => { setMe(false); travel("board", true); setTimeout(() => setGigId(l.id), calm() ? 0 : 700); }}
+        />
+      )}
+      {light === "off" && !torchOff && <Torch hasGigs={listings.length > 0} trying={trying} onRetry={retry} onDismiss={() => setTorchOff(true)} />}
+      {toast && <Toast key={toast.id} kind={toast.kind} onClose={() => setToast(null)}>{toast.text}</Toast>}
     </>
   );
 }
 
-function Waking() {
+// ---------- navigation: links on top for laptops, a thumb dock on phones ----------
+const BAR: [string, string, boolean][] = [["foot", "var(--cream)", false], ["how", "var(--ink)", true], ["need", "var(--sun)", false], ["board", "var(--felt)", true]];
+
+function Nav({ light, user, sound, onSound, onGo, onPost, onRetry }: {
+  light: Light; user: SellerUser | null; sound: boolean;
+  onSound: () => void; onGo: (where: string) => void; onPost: () => void; onRetry: () => void;
+}) {
+  const nav = useRef<HTMLElement>(null);
+  const [tab, setTab] = useState(0);
+  useEffect(() => {
+    let was = "?", at = 0;
+    return onFrame(() => {
+      // The bar takes the colour of whatever section is under it.
+      const hit = BAR.find(([id]) => (document.getElementById(id)?.getBoundingClientRect().top ?? 1e6) < (id === "board" ? -36 : 30));
+      const how = hit?.[0] === "how" && document.querySelector("#how .lk");
+      const colour = how ? "var(--green)" : hit?.[1] ?? "";
+      if (colour !== was) {
+        was = colour;
+        nav.current!.style.background = colour;
+        nav.current!.classList.toggle("on", Boolean(hit?.[2]));
+      }
+      const r = document.getElementById("need")!.getBoundingClientRect();
+      const now = r.top < innerHeight * 0.5 && r.bottom > innerHeight * 0.3 ? 1 : 0;
+      if (now !== at) { at = now; setTab(now); }
+    });
+  }, []);
+  const pill = light === "on" ? null : light === "waking"
+    ? <span className="pill" role="status">No light yet</span>
+    : <button className="pill" onClick={onRetry}>No light. Try again</button>;
   return (
-    <div className="waking" role="status">
-      <Mark state="gripping" size={96} />
-      <strong>Waking the board</strong>
-      <p>The server naps when it's quiet, so the first load can take up to a minute.</p>
-    </div>
+    <>
+      <nav className="top" ref={nav} aria-label="Main">
+        <button className="lo" aria-label="HustleBoard, home" onClick={() => onGo("")}><Mark /></button>
+        {pill}
+        <button className="l" onClick={() => onGo("board")}>Board</button>
+        <button className="l" onClick={() => onGo("need")}>I need</button>
+        <button className="l" onClick={() => onGo("how")}>How it works</button>
+        <button className="l" onClick={() => onGo("me")}>{user ? "My gigs" : "Sign in"}</button>
+        <button className="snd" aria-pressed={sound} onClick={onSound}>{sound ? "Sound on" : "Sound off"}</button>
+        <button className="b" onClick={onPost}>Post your gig</button>
+      </nav>
+      <nav className="dock" aria-label="Quick actions">
+        <i style={{ transform: `translateX(${tab * 100}%)` }} />
+        <button className={tab === 0 ? "on" : ""} onClick={() => onGo("board")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v9H4zM13 4h7v6h-7zM4 16h7v4H4zM13 13h7v7h-7z" /></svg>Board</button>
+        <button className={tab === 1 ? "on" : ""} onClick={() => onGo("need")}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5q10 5 20 0M7 7v10h10V7" /></svg>I need</button>
+        <button onClick={onPost}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16" /></svg>Post</button>
+        <button onClick={() => onGo("me")}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21q0-7 8-7t8 7" /></svg>{user ? "Me" : "Sign in"}</button>
+      </nav>
+    </>
   );
 }
 
-function Offline({ onRetry }: { onRetry: () => void }) {
+/** The slip a seller gets for answering a request. */
+function NeedSlip({ request: r, url, onClose }: { request: GigRequest; url: string; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const slip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!dialog.current!.open) dialog.current!.showModal();
+    void play(slip.current, [{ transform: "translateY(110dvh) rotate(18deg)" }, { transform: "translateY(-14px) rotate(-3deg)", offset: 0.7 }, { transform: "none" }], { duration: 800 });
+  }, []);
   return (
-    <div className="waking" role="alert">
-      <Mark state="open" size={96} />
-      <strong>Can't reach the board yet</strong>
-      <p>The free server sleeps when idle. Give it a few seconds, then try again.</p>
-      <button className="sun" onClick={onRetry}>Retry</button>
+    <dialog id="needslip" ref={dialog} aria-label="Chat about this request" onCancel={(e) => { e.preventDefault(); onClose(); }}>
+      <div className="sc" onClick={onClose} />
+      <div className="slip" ref={slip}>
+        <h2>Go and help {r.buyer}</h2>
+        <p>{r.title}, {naira(r.budget)}</p>
+        <p className="sf">Agree the price and a public place to meet before you start.</p>
+        <a className="b" href={url} target="_blank" rel="noreferrer">Open WhatsApp</a>
+        <button className="t" onClick={onClose}>Close</button>
+      </div>
+    </dialog>
+  );
+}
+
+/** Unlisted: only at #/admin. The key itself is checked by the server. */
+function Admin({ adminKey, listings, reports, onKey, onReports, onVerify, onRemove }: {
+  adminKey: string; listings: Listing[]; reports: Report[] | null;
+  onKey: (k: string) => void; onReports: () => void; onVerify: (l: Listing) => void; onRemove: (l: Listing) => void;
+}) {
+  return (
+    <div className="adm">
+      <h3>Admin</h3>
+      <input type="password" aria-label="Admin key" placeholder="Admin key" value={adminKey} onChange={(e) => onKey(e.target.value)} />
+      {adminKey && <button className="b" onClick={onReports}>View reports</button>}
+      {adminKey && listings.map((l) => (
+        <article key={l.id}>
+          <b>{l.title}</b> by {l.seller}{l.matricOnFile ? ", matric on file" : ""}{l.identityVerified ? ", identity checked" : ""}
+          <div className="lk">
+            <button onClick={() => onVerify(l)}>{l.identityVerified ? "Remove badge" : "Mark identity checked"}</button>
+            <button className="bad" onClick={() => onRemove(l)}>Remove gig</button>
+          </div>
+        </article>
+      ))}
+      {reports && (reports.length ? reports.map((r) => (
+        <article key={r.id}>
+          <b>{r.title}</b> by {r.seller}: {r.reports} report{r.reports === 1 ? "" : "s"}
+          <ul>{r.reportDetails.map((d, i) => <li key={i}>{d.reason} ({new Date(d.at).toLocaleString()})</li>)}</ul>
+        </article>
+      )) : <p>No reports yet.</p>)}
     </div>
   );
 }
