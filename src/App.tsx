@@ -1,11 +1,48 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type Listing } from "./api";
+import { api, type GigRequest, type Listing } from "./api";
+import { downloadFlyer } from "./flyer";
 
 type ApiState = "checking" | "online" | "offline";
 
 const naira = (amount: number) => `₦${amount.toLocaleString("en-NG")}`;
 
 const VERBS = ["do it", "design it", "braid it", "tutor it", "fix it", "print it", "shoot it"];
+
+const SYNONYMS: [RegExp, string][] = [
+  [/braid|weave|wig|hair|twist|locs/i, "Hair & Beauty"],
+  [/tutor|lesson|maths|math|physics|exam|past question/i, "Tutoring"],
+  [/logo|flyer|design|poster|brand/i, "Design"],
+  [/repair|screen|phone|laptop|charging/i, "Repairs"],
+  [/print|typing|bind|project/i, "Typing & Printing"],
+  [/photo|shoot|camera|picture/i, "Photography"],
+  [/cake|food|chops|cater|snack/i, "Food"],
+];
+
+/** "braids under 8k" -> category + budget. Plain words, no gimmick. */
+function parseSearch(raw: string): { search: string; category: string; maxPrice: string } {
+  let text = raw;
+  let maxPrice = "";
+  const budget = text.match(/(?:under|below|max|less than)\s*₦?\s*([\d,]+)\s*(k)?/i);
+  if (budget) {
+    const amount = Number(budget[1].replace(/,/g, "")) * (budget[2] ? 1000 : 1);
+    if (amount > 0) maxPrice = String(amount);
+    text = text.replace(budget[0], " ").trim();
+  }
+  let category = "";
+  for (const [pattern, cat] of SYNONYMS) {
+    if (pattern.test(text)) { category = cat; break; }
+  }
+  return { search: category ? "" : text, category, maxPrice };
+}
+
+function timeLeft(deadline: string): string {
+  const ms = new Date(deadline).getTime() - Date.now();
+  if (ms <= 0) return "expired";
+  const hours = Math.floor(ms / 3600_000);
+  if (hours < 1) return `${Math.max(1, Math.floor(ms / 60_000))}m left`;
+  if (hours < 24) return `${hours}h left`;
+  return `${Math.floor(hours / 24)}d ${hours % 24}h left`;
+}
 
 function useCountUp(target: number) {
   const [value, setValue] = useState(0);
@@ -44,6 +81,21 @@ export default function App() {
   const [reportReason, setReportReason] = useState("");
   const [sendingReport, setSendingReport] = useState(false);
   const [highlightId, setHighlightId] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
+  const [tab, setTab] = useState<"gigs" | "needs">("gigs");
+  const [requests, setRequests] = useState<GigRequest[]>([]);
+  const [showRequestForm, setShowRequestForm] = useState(false);
+  const [requestForm, setRequestForm] = useState({ title: "", category: "Hair & Beauty", budget: "", buyer: "", whatsapp: "", hours: "48" });
+  const [editingId, setEditingId] = useState("");
+  const [handshake, setHandshake] = useState<{ listingId: string; code: string; status: string } | null>(null);
+  const [confirmCode, setConfirmCode] = useState("");
+  const [reviewForm, setReviewForm] = useState({ rating: 5, text: "" });
+  const manageTokens = (): Record<string, string> => {
+    try { return JSON.parse(localStorage.getItem("hb-manage") ?? "{}"); } catch { return {}; }
+  };
+  const saveToken = (id: string, token: string) => {
+    localStorage.setItem("hb-manage", JSON.stringify({ ...manageTokens(), [id]: token }));
+  };
   const [adminReports, setAdminReports] = useState<
     { id: string; title: string; seller: string; reports: number; reportDetails: { reason: string; at: string }[] }[] | null
   >(null);
@@ -60,14 +112,22 @@ export default function App() {
 
   const load = useCallback(async () => {
     try {
-      const [health, cats, data] = await Promise.all([
+      const parsed = parseSearch(search);
+      const [health, cats, data, reqs] = await Promise.all([
         api.health(),
         api.categories(),
-        api.list({ search, category, sort }),
+        api.list({
+          search: parsed.search,
+          category: category || parsed.category,
+          sort,
+          maxPrice: maxPrice || parsed.maxPrice,
+        }),
+        api.requests().catch(() => ({ count: 0, requests: [] })),
       ]);
       setApiState(health.status === "ok" ? "online" : "offline");
       setCategories(cats.categories);
       setListings(data.listings);
+      setRequests(reqs.requests);
       setError("");
     } catch {
       // Render's free tier sleeps when idle; the first request can take a
@@ -77,7 +137,7 @@ export default function App() {
         "Can't reach the backend yet. On Render's free tier it sleeps when idle, so give it a few seconds and retry.",
       );
     }
-  }, [search, category, sort]);
+  }, [search, category, sort, maxPrice]);
 
   useEffect(() => {
     const t = setTimeout(load, 250);
@@ -95,6 +155,11 @@ export default function App() {
     const id = setTimeout(() => setNotice(""), 4500);
     return () => clearTimeout(id);
   }, [notice]);
+  useEffect(() => {
+    if (!error || apiState === "offline") return;
+    const id = setTimeout(() => setError(""), 6000);
+    return () => clearTimeout(id);
+  }, [error, apiState]);
   const listingCount = useCountUp(listings.length);
   const categoryCount = useCountUp(categories.length);
   const interestCount = useCountUp(totalInterest);
@@ -104,13 +169,20 @@ export default function App() {
     setSaving(true);
     setNotice("");
     try {
-      await api.create({ ...form, price: Number(form.price) });
+      if (editingId) {
+        await api.update(editingId, manageTokens()[editingId], { ...form, price: Number(form.price) });
+        setEditingId("");
+        setNotice("Your gig is updated.");
+      } else {
+        const created = await api.create({ ...form, price: Number(form.price) });
+        if (created.manageToken) saveToken(created.id, created.manageToken);
+        setNotice("Your gig is live on the board. This browser can edit or delete it anytime.");
+      }
       setForm({ title: "", category: "Design", price: "", description: "", seller: "", whatsapp: "", location: "" });
       setShowForm(false);
       setSearch("");
       setCategory("");
       setSort("new");
-      setNotice("Your gig is live on the board.");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not post that gig.");
@@ -121,18 +193,110 @@ export default function App() {
 
   async function contact(listing: Listing) {
     setNotice("");
+    // Open the tab synchronously inside the tap, or Safari blocks it as a
+    // popup once the network call resolves. Then navigate it.
+    const tab = window.open("", "_blank");
     try {
       const result = await api.contact(listing.id);
       setListings((ls) =>
         ls.map((l) => (l.id === listing.id ? { ...l, interest: result.interest } : l)),
       );
-      if (result.demo) {
-        setNotice(result.message ?? "This is a demo listing.");
-      } else if (result.whatsappUrl) {
-        window.open(result.whatsappUrl, "_blank", "noreferrer");
-      }
+      if (tab) tab.location.href = result.whatsappUrl;
+      else window.location.href = result.whatsappUrl;
     } catch {
+      tab?.close();
       setError("Could not reach the seller right now. Try again in a moment.");
+    }
+  }
+
+  async function contactRequest(request: GigRequest) {
+    const tab = window.open("", "_blank");
+    try {
+      const result = await api.requestContact(request.id);
+      setRequests((rs) => rs.map((r) => (r.id === request.id ? { ...r, responses: result.responses } : r)));
+      if (tab) tab.location.href = result.whatsappUrl;
+      else window.location.href = result.whatsappUrl;
+    } catch {
+      tab?.close();
+      setError("Could not reach them right now. Try again in a moment.");
+    }
+  }
+
+  async function submitRequest(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const created = await api.createRequest({
+        ...requestForm,
+        budget: Number(requestForm.budget),
+        hours: Number(requestForm.hours),
+      });
+      if (created.manageToken) saveToken(created.id, created.manageToken);
+      setRequestForm({ title: "", category: "Hair & Beauty", budget: "", buyer: "", whatsapp: "", hours: "48" });
+      setShowRequestForm(false);
+      setNotice("Your request is live. Sellers can now tap to chat you.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not post that request.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function startEdit(listing: Listing) {
+    setEditingId(listing.id);
+    setForm({
+      title: listing.title, category: listing.category, price: String(listing.price),
+      description: listing.description, seller: listing.seller,
+      whatsapp: "", location: listing.location,
+    });
+    setShowForm(true);
+    requestAnimationFrame(() =>
+      document.getElementById("post")?.scrollIntoView({ behavior: "smooth" }));
+    setNotice("Editing your gig. Re-enter your WhatsApp number to save.");
+  }
+
+  async function startHandshake(listing: Listing) {
+    try {
+      const result = await api.handshake(listing.id);
+      setHandshake({ listingId: listing.id, code: result.code, status: result.status });
+    } catch {
+      setError("Could not create a handshake code right now.");
+    }
+  }
+
+  async function checkHandshake() {
+    if (!handshake) return;
+    try {
+      const result = await api.handshakeStatus(handshake.code);
+      setHandshake({ ...handshake, status: result.status });
+      if (result.status === "pending") setNotice("Not confirmed yet. Give the seller the code to enter.");
+    } catch {
+      setError("Could not check that code.");
+    }
+  }
+
+  async function confirmHandshake(listing: Listing) {
+    try {
+      const result = await api.confirmHandshake(listing.id, confirmCode.trim());
+      setConfirmCode("");
+      setNotice(`Handshake confirmed. ${result.completedJobs} job${result.completedJobs === 1 ? "" : "s"} completed on your badge.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That code did not work.");
+    }
+  }
+
+  async function submitReview(listing: Listing) {
+    if (!handshake) return;
+    try {
+      await api.review(listing.id, handshake.code, reviewForm.rating, reviewForm.text);
+      setHandshake(null);
+      setReviewForm({ rating: 5, text: "" });
+      setNotice("Review posted. Thanks for keeping the board honest.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not post that review.");
     }
   }
 
@@ -166,7 +330,9 @@ export default function App() {
 
   async function remove(listing: Listing) {
     try {
-      await api.remove(listing.id, adminKey);
+      const token = manageTokens()[listing.id];
+      if (token) await api.remove(listing.id, token);
+      else await api.remove(listing.id, adminKey, true);
       setListings((ls) => ls.filter((l) => l.id !== listing.id));
       setNotice("Listing removed.");
     } catch (err) {
@@ -297,7 +463,7 @@ export default function App() {
       <section className="board" id="board">
         <div className="board-head">
           <h2>The board</h2>
-          <p>Live gigs from students around campus. Demo listings are marked while the board fills up.</p>
+          <p>Live gigs from students around campus. Every listing here is real, posted by a student you can chat with.</p>
         </div>
       <div className="toolbar">
         <button className="primary big" onClick={() => setShowForm((s) => !s)}>
@@ -393,13 +559,32 @@ export default function App() {
         </form>
       )}
 
+      <div className="tabs" role="tablist">
+        <button className={tab === "gigs" ? "tab active" : "tab"} onClick={() => setTab("gigs")}>
+          Gigs on offer
+        </button>
+        <button className={tab === "needs" ? "tab active" : "tab"} onClick={() => setTab("needs")}>
+          I need... {requests.length > 0 && <span className="tab-count">{requests.length}</span>}
+        </button>
+      </div>
+
+      {tab === "gigs" && (
+      <>
       <section className="filters">
         <input
           className="search"
-          placeholder="Search design, tutoring, braids, repairs..."
+          placeholder="Search braids, logo, tutoring... try: braids under 8k"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        <div className="chips">
+          <span className="filter-label">Max price</span>
+          {[["", "Any"], ["3000", "₦3k"], ["5000", "₦5k"], ["10000", "₦10k"], ["20000", "₦20k"]].map(([value, label]) => (
+            <button key={label} className={maxPrice === value ? "chip active" : "chip"} onClick={() => setMaxPrice(value)}>
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="chips">
           <button className={!category ? "chip active" : "chip"} onClick={() => setCategory("")}>
             All
@@ -431,11 +616,19 @@ export default function App() {
         </div>
       </section>
 
-      {notice && <div className="toast" role="status">{notice}</div>}
+      {notice && (
+        <div className="toast success" role="status">
+          <span className="toast-icon">✓</span>
+          <span>{notice}</span>
+          <button className="toast-close" aria-label="Dismiss" onClick={() => setNotice("")}>×</button>
+        </div>
+      )}
       {error && (
-        <div className="card error">
-          <p>{error}</p>
-          <button onClick={load}>Retry</button>
+        <div className="toast error-toast" role="alert">
+          <span className="toast-icon">!</span>
+          <span>{error}</span>
+          <button className="toast-retry" onClick={load}>Retry</button>
+          <button className="toast-close" aria-label="Dismiss" onClick={() => setError("")}>×</button>
         </div>
       )}
 
@@ -461,10 +654,22 @@ export default function App() {
           >
             <div className="listing-top">
               <span className="tag">{l.category}</span>
-              {l.demo && <span className="demo">Demo</span>}
+              {l.completedJobs > 0 && (
+                <span className="badge">✓ {l.completedJobs} job{l.completedJobs === 1 ? "" : "s"} done</span>
+              )}
             </div>
             <h3>{l.title}</h3>
             <p className="price">{naira(l.price)}</p>
+            {(() => {
+              const peers = listings.filter((x) => x.category === l.category).map((x) => x.price).sort((a, b) => a - b);
+              if (peers.length < 3) return null;
+              const lo = peers[Math.floor(peers.length * 0.25)];
+              const hi = peers[Math.min(peers.length - 1, Math.floor(peers.length * 0.75))];
+              return <p className="fair">Usual range for {l.category}: {naira(lo)} to {naira(hi)}</p>;
+            })()}
+            {l.rating !== null && (
+              <p className="rating">★ {l.rating} · {l.reviewCount} verified review{l.reviewCount === 1 ? "" : "s"}</p>
+            )}
             <p>{l.description}</p>
             <p className="meta">
               {l.seller}
@@ -478,6 +683,18 @@ export default function App() {
               <button className="quiet" onClick={() => share(l)}>
                 Share
               </button>
+              <button className="quiet" onClick={() => downloadFlyer(l, `${window.location.origin}${window.location.pathname}`)}>
+                Status flyer
+              </button>
+              <button className="quiet" onClick={() => startHandshake(l)}>
+                Job done
+              </button>
+              {manageTokens()[l.id] && (
+                <>
+                  <button className="quiet" onClick={() => startEdit(l)}>Edit</button>
+                  <button className="danger" onClick={() => remove(l)}>Delete</button>
+                </>
+              )}
               <button
                 className="quiet"
                 onClick={() => {
@@ -493,6 +710,49 @@ export default function App() {
                 </button>
               )}
             </div>
+            {handshake?.listingId === l.id && (
+              <div className="handshake-box">
+                {handshake.status === "pending" && (
+                  <>
+                    <p className="report-title">Give {l.seller} this code</p>
+                    <p className="handshake-code">{handshake.code}</p>
+                    <p>They enter it on their gig to confirm the job. Then you can review.</p>
+                    <button className="primary" onClick={checkHandshake}>They entered it, check</button>
+                  </>
+                )}
+                {handshake.status === "confirmed" && (
+                  <>
+                    <p className="report-title">Handshake confirmed. Rate {l.seller}</p>
+                    <div className="chips">
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <button key={n} className={reviewForm.rating === n ? "chip active" : "chip"}
+                          onClick={() => setReviewForm({ ...reviewForm, rating: n })}>
+                          {"★".repeat(n)}
+                        </button>
+                      ))}
+                    </div>
+                    <textarea rows={2} maxLength={280} placeholder="How was the work?"
+                      value={reviewForm.text}
+                      onChange={(e) => setReviewForm({ ...reviewForm, text: e.target.value })} />
+                    <button className="primary" onClick={() => submitReview(l)}>Post verified review</button>
+                  </>
+                )}
+              </div>
+            )}
+            {manageTokens()[l.id] && (
+              <div className="confirm-row">
+                <input inputMode="numeric" maxLength={4} placeholder="Buyer code"
+                  value={confirmCode} onChange={(e) => setConfirmCode(e.target.value)} />
+                <button className="quiet" onClick={() => confirmHandshake(l)}>Confirm job done</button>
+              </div>
+            )}
+            {l.reviews.length > 0 && (
+              <ul className="reviews">
+                {l.reviews.slice(0, 3).map((r, i) => (
+                  <li key={i}>{"★".repeat(r.rating)} {r.text}</li>
+                ))}
+              </ul>
+            )}
             {reportingId === l.id && (
               <div className="report-box">
                 <p className="report-title">What did {l.seller} do?</p>
@@ -531,10 +791,107 @@ export default function App() {
         ))}
         {!error && apiState !== "checking" && listings.length === 0 && (
           <div className="card empty">
-            Nothing here yet. Be the first to post a gig in this category.
+            <strong>The board is open.</strong>
+            <p>No gigs here yet. Post yours and be the first name students see.</p>
+            <button className="primary" onClick={openPost}>Post the first gig</button>
           </div>
         )}
       </main>
+      </>
+      )}
+
+      {tab === "needs" && (
+        <section className="needs">
+          <div className="toolbar">
+            <button className="primary big" onClick={() => setShowRequestForm((v) => !v)}>
+              {showRequestForm ? "Close form" : "Post what you need"}
+            </button>
+          </div>
+          {showRequestForm && (
+            <form className="card form" onSubmit={submitRequest}>
+              <h2>I need...</h2>
+              <div className="form-grid">
+                <label>
+                  What do you need?
+                  <input required maxLength={90} placeholder="e.g. Need braids by Friday"
+                    value={requestForm.title}
+                    onChange={(e) => setRequestForm({ ...requestForm, title: e.target.value })} />
+                </label>
+                <label>
+                  Category
+                  <select value={requestForm.category}
+                    onChange={(e) => setRequestForm({ ...requestForm, category: e.target.value })}>
+                    {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </label>
+                <label>
+                  Budget in naira
+                  <input required type="number" min={1} placeholder="7000"
+                    value={requestForm.budget}
+                    onChange={(e) => setRequestForm({ ...requestForm, budget: e.target.value })} />
+                </label>
+                <label>
+                  Needed within
+                  <select value={requestForm.hours}
+                    onChange={(e) => setRequestForm({ ...requestForm, hours: e.target.value })}>
+                    <option value="6">6 hours</option>
+                    <option value="24">24 hours</option>
+                    <option value="48">2 days</option>
+                    <option value="168">1 week</option>
+                  </select>
+                </label>
+                <label>
+                  Your name
+                  <input required placeholder="e.g. Ada, 200 level"
+                    value={requestForm.buyer}
+                    onChange={(e) => setRequestForm({ ...requestForm, buyer: e.target.value })} />
+                </label>
+                <label>
+                  WhatsApp number
+                  <input required placeholder="0803 123 4567"
+                    value={requestForm.whatsapp}
+                    onChange={(e) => setRequestForm({ ...requestForm, whatsapp: e.target.value })} />
+                </label>
+              </div>
+              <p className="hint">Your number stays hidden until a seller taps to chat.</p>
+              <button className="primary" disabled={saving}>{saving ? "Posting..." : "Put it on the board"}</button>
+            </form>
+          )}
+          <main className="grid">
+            {requests.map((r, i) => {
+              const urgent = new Date(r.deadline).getTime() - Date.now() < 24 * 3600_000;
+              return (
+                <article key={r.id} className="card listing" data-cat={r.category}
+                  style={{ animationDelay: `${Math.min(i, 8) * 60}ms` }}>
+                  <div className="listing-top">
+                    <span className="tag">{r.category}</span>
+                    {urgent && <span className="urgent">Urgent · {timeLeft(r.deadline)}</span>}
+                  </div>
+                  <h3>{r.title}</h3>
+                  <p className="price">Budget {naira(r.budget)}</p>
+                  <p className="meta">{r.buyer} · {timeLeft(r.deadline)} · {r.responses} responded</p>
+                  <div className="actions">
+                    <button className="primary" onClick={() => contactRequest(r)}>I can do it, chat</button>
+                    {manageTokens()[r.id] && (
+                      <button className="danger" onClick={async () => {
+                        await api.removeRequest(r.id, manageTokens()[r.id]);
+                        setNotice("Request removed.");
+                        await load();
+                      }}>Delete</button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+            {requests.length === 0 && (
+              <div className="card empty">
+                <strong>Nothing needed right now.</strong>
+                <p>Need braids, a repair, a tutor? Post it and sellers come to you.</p>
+              </div>
+            )}
+          </main>
+        </section>
+      )}
       </section>
 
       <footer>

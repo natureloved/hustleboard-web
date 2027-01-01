@@ -529,3 +529,94 @@ button.danger.solid { background: var(--red); border-color: var(--red); color: #
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(15, 122, 61, 0.35), 0 16px 32px rgba(20, 32, 26, 0.12);
 }
+
+/* Alive board: tabs, badges, handshake, requests */
+.tabs { display: flex; gap: 8px; margin: 6px 0 18px; }
+.tab {
+  flex: 1; padding: 13px; border-radius: 999px; font-size: 15px;
+  background: transparent;
+}
+.tab.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+.tab-count {
+  background: var(--accent); color: #fff; border-radius: 999px;
+  padding: 1px 8px; font-size: 12px; margin-left: 4px;
+}
+.filter-label { align-self: center; font-size: 13px; font-weight: 700; color: var(--muted); }
+.badge {
+  background: #dcfce7; color: var(--accent-dark); font-size: 12px; font-weight: 800;
+  padding: 4px 10px; border-radius: 999px; transform: rotate(-1deg);
+}
+.urgent {
+  background: #fee2e2; color: var(--red); font-size: 12px; font-weight: 800;
+  padding: 4px 10px; border-radius: 999px; transform: rotate(1.5deg);
+}
+.fair { font-size: 13px; font-weight: 600; color: var(--accent-dark) !important; }
+.rating { font-size: 14px; font-weight: 700; color: var(--amber) !important; }
+.handshake-box {
+  display: grid; gap: 10px; margin-top: 10px; padding: 16px;
+  border: 1px solid #bbf7d0; border-radius: 12px; background: #f0fdf4;
+  animation: rise 0.35s var(--ease-out) both; text-align: center; justify-items: center;
+}
+.handshake-box p { margin: 0; }
+.handshake-code {
+  font-size: 56px; font-weight: 900; letter-spacing: 0.18em; color: var(--accent-dark);
+  font-variant-numeric: tabular-nums;
+}
+.confirm-row { display: flex; gap: 8px; margin-top: 10px; }
+.confirm-row input { max-width: 130px; text-align: center; letter-spacing: 0.2em; font-weight: 800; }
+.reviews { margin: 10px 0 0; padding-left: 18px; color: var(--muted); line-height: 1.55; font-size: 14px; }
+.empty strong { display: block; font-size: 20px; color: var(--ink); margin-bottom: 6px; }
+.empty p { margin: 0 0 14px; }
+
+/* Feedback toast: top center, compact, never covers the board.
+   The entrance keyframes must keep translateX(-50%) or the toast
+   jumps to the right edge, which is the bug in the old version. */
+@keyframes toast-drop {
+  from { opacity: 0; transform: translate(-50%, -14px) scale(0.97); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+.toast {
+  top: 76px;
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: min(92vw, 520px);
+  padding: 11px 12px 11px 14px;
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: left;
+  animation: toast-drop 0.38s var(--ease-out) both;
+}
+.toast.success { background: var(--ink); }
+.toast.error-toast { background: #7f1d1d; }
+.toast-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px; height: 22px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 900;
+}
+.error-toast .toast-icon { background: var(--red); }
+.toast-close, .toast-retry {
+  flex: none;
+  border: none;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+.toast-close { width: 26px; height: 26px; padding: 0; font-size: 16px; line-height: 1; }
+.toast-close:hover, .toast-retry:hover { background: rgba(255, 255, 255, 0.28); border-color: transparent; }
+@media (max-width: 640px) {
+  .toast { top: 68px; font-size: 13.5px; }
+}
