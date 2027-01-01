@@ -607,3 +607,6 @@ button, a, .chip { -webkit-tap-highlight-color: transparent; touch-action: manip
   .hero-ctas { flex-direction: row; gap: 10px; }
   .hero-ctas a, .hero-ctas button { flex: 1 1 0; font-size: 15px; padding: 0 8px; white-space: nowrap; }
 }
+
+.nav-links a[href="#/me"] { background: var(--sun, #ffc629); color: var(--ink); padding: 8px 16px; border-radius: 999px; box-shadow: none; font-weight: 800; }
+.nav-links a[href="#/me"]:hover, .nav-links a[href="#/me"][aria-current] { color: var(--ink); box-shadow: 0 4px 14px rgb(255 198 41 / 0.45); }
