@@ -682,7 +682,11 @@ export default function App() {
                 Find a student<br />
                 who can{" "}
                 <span className="verb-line">
-                  <span key={current?.verb ?? "do it"} className="verb">{current?.verb ?? "do it"}</span>.
+                  <span key={current?.verb ?? "do it"} className="verb" aria-label={current?.verb ?? "do it"}>
+                    {(current?.verb ?? "do it").split("").map((ch, i) => (
+                      <span key={i} className="verb-ch" style={{ animationDelay: `${i * 45}ms` }} aria-hidden="true">{ch === " " ? "\u00A0" : ch}</span>
+                    ))}
+                  </span>.
                 </span>
               </h1>
               <p className="hero-sub">
@@ -697,7 +701,14 @@ export default function App() {
             <div
               className="hero-note"
               onMouseEnter={() => setHovering(true)}
-              onMouseLeave={() => setHovering(false)}
+              onMouseLeave={(e) => { setHovering(false); e.currentTarget.style.setProperty("--tilt-x", "0deg"); e.currentTarget.style.setProperty("--tilt-y", "0deg"); }}
+              onPointerMove={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                const x = (e.clientX - r.left) / r.width - 0.5;
+                const y = (e.clientY - r.top) / r.height - 0.5;
+                e.currentTarget.style.setProperty("--tilt-y", `${(x * 14).toFixed(2)}deg`);
+                e.currentTarget.style.setProperty("--tilt-x", `${(-y * 12).toFixed(2)}deg`);
+              }}
             >
               {current ? (
                 <>
@@ -736,6 +747,14 @@ export default function App() {
               )}
             </div>
           </header>
+
+          <div className="marquee" aria-hidden="true">
+            <div className="marquee-track">
+              {[0, 1].map((n) => (
+                <span key={n}>Braids ✦ Design ✦ Repairs ✦ Tutoring ✦ Printing ✦ Photography ✦ Food ✦ No commission ✦ Numbers hidden until you tap ✦&nbsp;</span>
+              ))}
+            </div>
+          </div>
 
           <section className="board">
             <div className="wrap">

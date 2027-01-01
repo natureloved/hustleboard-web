@@ -533,3 +533,16 @@ footer .footer-tag { margin-left: 0; text-align: left; }
   button, .chip, a { transition: transform 0.18s var(--ease-out, cubic-bezier(0.23,1,0.32,1)); }
   button:active { transform: scale(0.97); }
 }
+
+/* Premium motion: letter verb, 3D note, marquee */
+.verb-ch { display: inline-block; animation: verb-ch-in 0.55s var(--ease-out, cubic-bezier(0.23,1,0.32,1)) both; }
+@keyframes verb-ch-in { from { opacity: 0; transform: translateY(0.55em) rotate(7deg); } }
+.hero-note { perspective: 900px; }
+.hero-note .note { transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)); transition: transform 0.25s ease-out; transform-style: preserve-3d; will-change: transform; }
+.marquee { overflow: hidden; background: var(--ink); color: var(--bg); padding: 12px 0; transform: rotate(-1.2deg) scale(1.02); margin: 10px 0 -6px; }
+.marquee-track { display: flex; width: max-content; animation: marquee 26s linear infinite; font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; }
+@keyframes marquee { to { transform: translateX(-50%); } }
+@media (prefers-reduced-motion: reduce) {
+  .verb-ch, .marquee-track { animation: none; }
+  .hero-note .note { transform: none; }
+}
