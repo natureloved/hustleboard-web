@@ -57,8 +57,22 @@ export const api = {
     request<{ demo: boolean; message?: string; whatsappUrl?: string; interest: number }>(
       `/api/listings/${id}/contact`,
     ),
-  report: (id: string) =>
-    request<{ reported: boolean }>(`/api/listings/${id}/report`, { method: "POST" }),
+  report: (id: string, reason: string) =>
+    request<{ reported: boolean }>(`/api/listings/${id}/report`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  adminReports: (adminKey: string) =>
+    request<{
+      count: number;
+      listings: {
+        id: string;
+        title: string;
+        seller: string;
+        reports: number;
+        reportDetails: { reason: string; at: string }[];
+      }[];
+    }>("/api/admin/reports", { headers: { "x-admin-key": adminKey } }),
   remove: (id: string, adminKey: string) =>
     request<void>(`/api/listings/${id}`, {
       method: "DELETE",

@@ -40,6 +40,12 @@ export default function App() {
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [adminKey, setAdminKey] = useState("");
+  const [reportingId, setReportingId] = useState("");
+  const [reportReason, setReportReason] = useState("");
+  const [sendingReport, setSendingReport] = useState(false);
+  const [adminReports, setAdminReports] = useState<
+    { id: string; title: string; seller: string; reports: number; reportDetails: { reason: string; at: string }[] }[] | null
+  >(null);
   const [showAdmin, setShowAdmin] = useState(false);
   const [form, setForm] = useState({
     title: "",
@@ -130,11 +136,30 @@ export default function App() {
   }
 
   async function report(listing: Listing) {
+    const reason = reportReason.trim();
+    if (reason.length < 3) {
+      setError("Tell us what happened, in a few words, so the admin knows the offense.");
+      return;
+    }
+    setSendingReport(true);
     try {
-      await api.report(listing.id);
-      setNotice("Reported. Thanks, the admin will take a look.");
-    } catch {
-      setError("Could not send that report. Try again in a moment.");
+      await api.report(listing.id, reason);
+      setReportingId("");
+      setReportReason("");
+      setNotice("Report sent with your reason. Thanks, the admin will take a look.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send that report. Try again in a moment.");
+    } finally {
+      setSendingReport(false);
+    }
+  }
+
+  async function loadReports() {
+    try {
+      const data = await api.adminReports(adminKey);
+      setAdminReports(data.listings);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load reports.");
     }
   }
 
@@ -148,18 +173,20 @@ export default function App() {
     }
   }
 
+  const openPost = () => {
+    setShowForm(true);
+    requestAnimationFrame(() =>
+      document.getElementById("post")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
+  };
+
   return (
     <div className="page">
-      <header className="header">
-        <div>
-          <p className="eyebrow">ACU campus gigs and services</p>
-          <h1>
-            Hustle<span>Board</span>
-          </h1>
-          <p className="tagline">
-            Find a student who can{" "}
-            <span key={verb} className="verb">{VERBS[verb]}</span>.
-          </p>
+      <nav className="nav">
+        <a className="logo" href="#top">Hustle<span>Board</span></a>
+        <div className="nav-links">
+          <a href="#board">The board</a>
+          <a href="#how">How it works</a>
         </div>
         <div className={`api-pill ${apiState}`}>
           <span className="dot" />
@@ -169,6 +196,25 @@ export default function App() {
               ? "Checking backend..."
               : "Backend unreachable"}
         </div>
+        <button className="primary nav-cta" onClick={openPost}>Post your gig</button>
+      </nav>
+
+      <header className="hero" id="top">
+        <p className="eyebrow">ACU campus gigs and services</p>
+        <h1>
+          Find a student<br />
+          who can <span key={verb} className="verb">{VERBS[verb]}</span>.
+        </h1>
+        <p className="hero-sub">
+          The campus noticeboard, rebuilt for your phone. Students post what
+          they offer with honest naira prices. You browse, tap, and chat on
+          WhatsApp. No middleman, no commission.
+        </p>
+        <div className="hero-ctas">
+          <a className="primary big cta-link" href="#board">Browse the board</a>
+          <button className="big ghost" onClick={openPost}>Post your gig</button>
+        </div>
+        <p className="hero-note">Numbers stay hidden until a buyer taps chat.</p>
       </header>
 
       <div className="marquee" aria-hidden="true">
@@ -198,6 +244,32 @@ export default function App() {
         </div>
       </section>
 
+      <section className="how" id="how">
+        <h2>How it works</h2>
+        <div className="steps">
+          <article>
+            <span className="step-no">01</span>
+            <h3>Post or browse</h3>
+            <p>Sellers put up a gig with a price in naira. Buyers search the board by skill, category or budget.</p>
+          </article>
+          <article>
+            <span className="step-no">02</span>
+            <h3>Chat on WhatsApp</h3>
+            <p>Tap Chat and the seller's number is revealed only to you. Agree the details directly, student to student.</p>
+          </article>
+          <article>
+            <span className="step-no">03</span>
+            <h3>Meet and pay</h3>
+            <p>Meet in a public place on campus and pay after delivery where possible. HustleBoard never holds your money.</p>
+          </article>
+        </div>
+      </section>
+
+      <section className="board" id="board">
+        <div className="board-head">
+          <h2>The board</h2>
+          <p>Live gigs from students around campus. Demo listings are marked while the board fills up.</p>
+        </div>
       <div className="toolbar">
         <button className="primary big" onClick={() => setShowForm((s) => !s)}>
           {showForm ? "Close form" : "Post your gig"}
@@ -209,7 +281,7 @@ export default function App() {
       </p>
 
       {showForm && (
-        <form className="card form" onSubmit={onSubmit}>
+        <form className="card form" id="post" onSubmit={onSubmit}>
           <h2>Post your gig</h2>
           <div className="form-grid">
             <label>
@@ -373,7 +445,13 @@ export default function App() {
               <button className="primary" onClick={() => contact(l)}>
                 Chat on WhatsApp
               </button>
-              <button className="quiet" onClick={() => report(l)}>
+              <button
+                className="quiet"
+                onClick={() => {
+                  setReportingId(reportingId === l.id ? "" : l.id);
+                  setReportReason("");
+                }}
+              >
                 Report
               </button>
               {showAdmin && adminKey && (
@@ -382,6 +460,40 @@ export default function App() {
                 </button>
               )}
             </div>
+            {reportingId === l.id && (
+              <div className="report-box">
+                <p className="report-title">What did {l.seller} do?</p>
+                <div className="chips">
+                  {["Scam or fraud", "Asked for payment, then vanished", "Fake price", "Did not show up", "Harassment", "Other"].map(
+                    (chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        className={reportReason === chip ? "chip active" : "chip"}
+                        onClick={() => setReportReason(chip)}
+                      >
+                        {chip}
+                      </button>
+                    ),
+                  )}
+                </div>
+                <textarea
+                  rows={3}
+                  maxLength={300}
+                  placeholder="Write what happened. The admin reads this before deciding."
+                  value={reportReason}
+                  onChange={(e) => setReportReason(e.target.value)}
+                />
+                <div className="actions">
+                  <button className="danger solid" disabled={sendingReport} onClick={() => report(l)}>
+                    {sendingReport ? "Sending..." : "Send report"}
+                  </button>
+                  <button className="quiet" onClick={() => setReportingId("")}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </article>
         ))}
         {!error && apiState !== "checking" && listings.length === 0 && (
@@ -390,6 +502,7 @@ export default function App() {
           </div>
         )}
       </main>
+      </section>
 
       <footer>
         <p>
@@ -400,13 +513,39 @@ export default function App() {
           Admin
         </button>
         {showAdmin && (
-          <input
-            className="admin-input"
-            type="password"
-            placeholder="Admin key"
-            value={adminKey}
-            onChange={(e) => setAdminKey(e.target.value)}
-          />
+          <>
+            <input
+              className="admin-input"
+              type="password"
+              placeholder="Admin key"
+              value={adminKey}
+              onChange={(e) => setAdminKey(e.target.value)}
+            />
+            {adminKey && (
+              <button className="quiet small" onClick={loadReports}>
+                View reports
+              </button>
+            )}
+            {adminReports !== null &&
+              (adminReports.length === 0 ? (
+                <p>No reports yet.</p>
+              ) : (
+                <div className="admin-reports">
+                  {adminReports.map((r) => (
+                    <article key={r.id}>
+                      <strong>{r.title}</strong> by {r.seller} · {r.reports} report{r.reports === 1 ? "" : "s"}
+                      <ul>
+                        {r.reportDetails.map((d, i) => (
+                          <li key={i}>
+                            {d.reason} <span>({new Date(d.at).toLocaleString()})</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </article>
+                  ))}
+                </div>
+              ))}
+          </>
         )}
       </footer>
     </div>
