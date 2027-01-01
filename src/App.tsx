@@ -1,9 +1,32 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Listing } from "./api";
 
 type ApiState = "checking" | "online" | "offline";
 
 const naira = (amount: number) => `₦${amount.toLocaleString("en-NG")}`;
+
+const VERBS = ["do it", "design it", "braid it", "tutor it", "fix it", "print it", "shoot it"];
+
+function useCountUp(target: number) {
+  const [value, setValue] = useState(0);
+  const from = useRef(0);
+  useEffect(() => {
+    const start = from.current;
+    if (start === target) return;
+    const t0 = performance.now();
+    let raf = 0;
+    const tick = (t: number) => {
+      const p = Math.min(1, (t - t0) / 700);
+      const eased = 1 - Math.pow(1 - p, 3);
+      setValue(Math.round(start + (target - start) * eased));
+      if (p < 1) raf = requestAnimationFrame(tick);
+      else from.current = target;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [target]);
+  return value;
+}
 
 export default function App() {
   const [listings, setListings] = useState<Listing[]>([]);
@@ -55,6 +78,19 @@ export default function App() {
   }, [load]);
 
   const totalInterest = listings.reduce((sum, l) => sum + l.interest, 0);
+  const [verb, setVerb] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setVerb((v) => (v + 1) % VERBS.length), 2200);
+    return () => clearInterval(id);
+  }, []);
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(""), 4500);
+    return () => clearTimeout(id);
+  }, [notice]);
+  const listingCount = useCountUp(listings.length);
+  const categoryCount = useCountUp(categories.length);
+  const interestCount = useCountUp(totalInterest);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -120,7 +156,10 @@ export default function App() {
           <h1>
             Hustle<span>Board</span>
           </h1>
-          <p className="tagline">Find a student who can do it.</p>
+          <p className="tagline">
+            Find a student who can{" "}
+            <span key={verb} className="verb">{VERBS[verb]}</span>.
+          </p>
         </div>
         <div className={`api-pill ${apiState}`}>
           <span className="dot" />
@@ -132,17 +171,29 @@ export default function App() {
         </div>
       </header>
 
+      <div className="marquee" aria-hidden="true">
+        <div className="marquee-track">
+          {[0, 1].map((copy) => (
+            <span key={copy} className="marquee-set">
+              {(categories.length ? categories : ["Design", "Tutoring", "Hair & Beauty", "Repairs"]).map((c) => (
+                <span key={c} className="marquee-item">{c} <i>✦</i></span>
+              ))}
+            </span>
+          ))}
+        </div>
+      </div>
+
       <section className="stats">
         <div>
-          <strong>{listings.length}</strong>
+          <strong>{listingCount}</strong>
           <span>live listings</span>
         </div>
         <div>
-          <strong>{categories.length}</strong>
+          <strong>{categoryCount}</strong>
           <span>categories</span>
         </div>
         <div>
-          <strong>{totalInterest}</strong>
+          <strong>{interestCount}</strong>
           <span>people asked</span>
         </div>
       </section>
@@ -151,11 +202,11 @@ export default function App() {
         <button className="primary big" onClick={() => setShowForm((s) => !s)}>
           {showForm ? "Close form" : "Post your gig"}
         </button>
-        <p className="safety">
-          Meet in a public place on campus. Pay after delivery where possible.
-          HustleBoard does not hold money.
-        </p>
       </div>
+      <p className="safety">
+        Meet in a public place on campus. Pay after delivery where possible.
+        HustleBoard does not hold money.
+      </p>
 
       {showForm && (
         <form className="card form" onSubmit={onSubmit}>
@@ -279,7 +330,7 @@ export default function App() {
         </div>
       </section>
 
-      {notice && <div className="card notice">{notice}</div>}
+      {notice && <div className="toast" role="status">{notice}</div>}
       {error && (
         <div className="card error">
           <p>{error}</p>
@@ -288,8 +339,24 @@ export default function App() {
       )}
 
       <main className="grid">
-        {listings.map((l) => (
-          <article key={l.id} className="card listing">
+        {apiState === "checking" && listings.length === 0 &&
+          [0, 1, 2].map((i) => (
+            <div key={i} className="card skeleton" style={{ animationDelay: `${i * 120}ms` }} aria-hidden="true">
+              <div className="sk sk-tag" />
+              <div className="sk sk-title" />
+              <div className="sk sk-price" />
+              <div className="sk sk-line" />
+              <div className="sk sk-line short" />
+              <div className="sk sk-btn" />
+            </div>
+          ))}
+        {listings.map((l, i) => (
+          <article
+            key={l.id}
+            className="card listing"
+            data-cat={l.category}
+            style={{ animationDelay: `${Math.min(i, 8) * 60}ms` }}
+          >
             <div className="listing-top">
               <span className="tag">{l.category}</span>
               {l.demo && <span className="demo">Demo</span>}
@@ -299,7 +366,8 @@ export default function App() {
             <p>{l.description}</p>
             <p className="meta">
               {l.seller}
-              {l.location ? ` · ${l.location}` : ""} · {l.interest} asked
+              {l.location ? ` · ${l.location}` : ""} ·{" "}
+              <span key={l.interest} className="asked">{l.interest} asked</span>
             </p>
             <div className="actions">
               <button className="primary" onClick={() => contact(l)}>
@@ -316,7 +384,7 @@ export default function App() {
             </div>
           </article>
         ))}
-        {!error && listings.length === 0 && (
+        {!error && apiState !== "checking" && listings.length === 0 && (
           <div className="card empty">
             Nothing here yet. Be the first to post a gig in this category.
           </div>
