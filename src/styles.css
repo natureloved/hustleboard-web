@@ -503,3 +503,11 @@ footer { margin-top: 64px; padding: 40px 0 28px; border-top: 1px solid var(--bor
 .prompt-card strong { font-size: 22px; display: block; }
 .prompt-card p { color: var(--muted, #5b6b60); line-height: 1.6; }
 .prompt-google { display: flex; justify-content: center; margin: 18px 0 10px; min-height: 44px; }
+
+/* Personal dashboard arrangement */
+.my-stats div { color: var(--ink); padding: 22px 12px; }
+.my-stats strong { color: var(--ink); font-family: var(--display); }
+.board .empty { align-items: flex-start; text-align: left; padding: 28px; }
+.board .empty p { margin: 8px 0 18px; color: #cfe0d4; max-width: 46ch; line-height: 1.6; }
+footer .footer-tag { margin-left: 0; text-align: left; }
+.footer-grid > div:first-child { text-align: left; }
