@@ -5,9 +5,9 @@ Find a student who can do it. Built for the HatchDev (Nithub)
 assignment: Dockerfile + Render backend + CORS restricted to this
 frontend only.
 
-- Backend repo: _link added at submission_
-- Backend API (Render): _link added at submission_
-- This frontend (Vercel): _link added at submission_
+- Backend repo: https://github.com/natureloved/hustleboard-api
+- Backend API (Render): https://hustleboard-api-dijr.onrender.com
+- This frontend (Vercel): https://hustleboard-web.vercel.app
 
 ## Stack
 
