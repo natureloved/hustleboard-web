@@ -1,5 +1,6 @@
 import QRCode from "qrcode";
 import type { Listing } from "./api";
+import { BUYER, SELLER, WORD_1, WORD_2 } from "./Logo";
 
 /** Draw a WhatsApp Status flyer (1080x1920) for one gig and download it. */
 export async function downloadFlyer(listing: Listing, siteUrl: string) {
@@ -12,13 +13,22 @@ export async function downloadFlyer(listing: Listing, siteUrl: string) {
   ctx.fillStyle = cream; ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = green; ctx.fillRect(0, 0, W, 28);
 
+  ctx.save();
+  ctx.translate(80 - 12 * 0.95, 80 - 10 * 0.95);
+  ctx.scale(0.95, 0.95);
+  for (const [path, color] of [[SELLER, green], [BUYER, ink], [WORD_1, green], [WORD_2, ink]]) {
+    ctx.fillStyle = color;
+    ctx.fill(new Path2D(path));
+  }
+  ctx.restore();
+
   ctx.fillStyle = green;
   ctx.font = "800 38px Inter, system-ui, sans-serif";
-  ctx.fillText(listing.category.toUpperCase(), 80, 170);
+  ctx.fillText(listing.category.toUpperCase(), 80, 262);
 
   ctx.fillStyle = ink;
   ctx.font = "900 92px Inter, system-ui, sans-serif";
-  wrap(ctx, listing.title, 80, 290, W - 160, 104, 4);
+  wrap(ctx, listing.title, 80, 375, W - 160, 104, 4);
 
   ctx.fillStyle = green;
   ctx.font = "900 120px Inter, system-ui, sans-serif";
@@ -33,7 +43,7 @@ export async function downloadFlyer(listing: Listing, siteUrl: string) {
   ctx.fillText(`by ${listing.seller}${listing.location ? ` · ${listing.location}` : ""}`, 80, 1180);
   if (listing.completedJobs > 0) {
     ctx.fillStyle = green;
-    ctx.fillText(`✓ ${listing.completedJobs} jobs completed on HustleBoard`, 80, 1245);
+    ctx.fillText(`✓ ${listing.completedJobs} job${listing.completedJobs === 1 ? "" : "s"} completed on HustleBoard`, 80, 1245);
   }
 
   const url = `${siteUrl}?gig=${listing.id}`;

@@ -62,9 +62,9 @@ export const api = {
     request<{ code: string; status: string }>(`/api/listings/${id}/handshake`, { method: "POST" }),
   handshakeStatus: (code: string) =>
     request<{ status: string; listingId: string }>(`/api/handshake/${code}`),
-  confirmHandshake: (id: string, code: string) =>
+  confirmHandshake: (id: string, code: string, token: string) =>
     request<{ confirmed: boolean; completedJobs: number }>(`/api/listings/${id}/handshake/confirm`, {
-      method: "POST", body: JSON.stringify({ code }),
+      method: "POST", headers: { "x-manage-token": token }, body: JSON.stringify({ code }),
     }),
   review: (id: string, code: string, rating: number, text: string) =>
     request<Listing>(`/api/listings/${id}/reviews`, {

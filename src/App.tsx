@@ -1,12 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { api, type GigRequest, type Listing } from "./api";
 import { downloadFlyer } from "./flyer";
+import { Logo, Mark } from "./Logo";
+import { Note, NoteFace, Stars, naira, noteStyle } from "./Note";
 
 type ApiState = "checking" | "online" | "offline";
 
-const naira = (amount: number) => `₦${amount.toLocaleString("en-NG")}`;
+// The headline verb and the note beside it change together, so the hero
+// always shows a real gig that matches the words.
+const VERBS = [
+  { verb: "braid it", category: "Hair & Beauty" },
+  { verb: "design it", category: "Design" },
+  { verb: "fix it", category: "Repairs" },
+  { verb: "tutor it", category: "Tutoring" },
+  { verb: "print it", category: "Typing & Printing" },
+  { verb: "shoot it", category: "Photography" },
+  { verb: "cook it", category: "Food" },
+];
 
-const VERBS = ["do it", "design it", "braid it", "tutor it", "fix it", "print it", "shoot it"];
+const REPORT_REASONS = [
+  "Scam or fraud", "Asked for payment, then vanished", "Fake price", "Did not show up", "Harassment", "Other",
+];
 
 const SYNONYMS: [RegExp, string][] = [
   [/braid|weave|wig|hair|twist|locs/i, "Hair & Beauty"],
@@ -44,28 +59,52 @@ function timeLeft(deadline: string): string {
   return `${Math.floor(hours / 24)}d ${hours % 24}h left`;
 }
 
-function useCountUp(target: number) {
-  const [value, setValue] = useState(0);
-  const from = useRef(0);
+const EMPTY_FORM = {
+  title: "", category: "Design", price: "", description: "", seller: "",
+  whatsapp: "", location: "", department: "", level: "", matric: "",
+};
+const EMPTY_NEED = { title: "", category: "Hair & Beauty", budget: "", buyer: "", whatsapp: "", hours: "48" };
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function useReducedMotion() {
+  const query = "(prefers-reduced-motion: reduce)";
+  const [reduced, setReduced] = useState(() => matchMedia(query).matches);
   useEffect(() => {
-    const start = from.current;
-    if (start === target) return;
-    const t0 = performance.now();
-    let raf = 0;
-    const tick = (t: number) => {
-      const p = Math.min(1, (t - t0) / 700);
-      const eased = 1 - Math.pow(1 - p, 3);
-      setValue(Math.round(start + (target - start) * eased));
-      if (p < 1) raf = requestAnimationFrame(tick);
-      else from.current = target;
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [target]);
-  return value;
+    const mq = matchMedia(query);
+    const onChange = () => setReduced(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return reduced;
 }
 
+/** Usual price range for a category, once at least three gigs can be compared. */
+function fairRange(listings: Listing[], category: string): string {
+  const peers = listings.filter((x) => x.category === category).map((x) => x.price).sort((a, b) => a - b);
+  if (peers.length < 3) return "";
+  const lo = peers[Math.floor(peers.length * 0.25)];
+  const hi = peers[Math.min(peers.length - 1, Math.floor(peers.length * 0.75))];
+  return `Usual range: ${naira(lo)} to ${naira(hi)}`;
+}
+
+/** The slip you tear off: a WhatsApp link, plus the handshake code for gigs. */
+interface Slip { title: string; who: string; whatsappUrl: string; listing?: Listing; }
+
 export default function App() {
+  const reduced = useReducedMotion();
+  const [featured, setFeatured] = useState<Listing[]>([]);
+  const [settled, setSettled] = useState(false);
+  const [pinnedId, setPinnedId] = useState("");
+  const [tearingId, setTearingId] = useState("");
+  const [asked, setAsked] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem("hb-asked") ?? "[]"); } catch { return []; }
+  });
+  const [slip, setSlip] = useState<Slip | null>(null);
+  const [slipNote, setSlipNote] = useState("");
+  const slipRef = useRef<HTMLDialogElement>(null);
+  const shown = useRef<Listing[]>([]);
+  const linkedGigDone = useRef(false);
   const [listings, setListings] = useState<Listing[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [apiState, setApiState] = useState<ApiState>("checking");
@@ -99,7 +138,7 @@ export default function App() {
   const goBoard = () => { window.location.hash = "#/board"; };
   const [requests, setRequests] = useState<GigRequest[]>([]);
   const [showRequestForm, setShowRequestForm] = useState(false);
-  const [requestForm, setRequestForm] = useState({ title: "", category: "Hair & Beauty", budget: "", buyer: "", whatsapp: "", hours: "48" });
+  const [requestForm, setRequestForm] = useState(EMPTY_NEED);
   const [editingId, setEditingId] = useState("");
   const [handshake, setHandshake] = useState<{ listingId: string; code: string; status: string } | null>(null);
   const [confirmCode, setConfirmCode] = useState("");
@@ -114,18 +153,20 @@ export default function App() {
     { id: string; title: string; seller: string; reports: number; reportDetails: { reason: string; at: string }[] }[] | null
   >(null);
   const [showAdmin, setShowAdmin] = useState(false);
-  const [form, setForm] = useState({
-    title: "",
-    category: "Design",
-    price: "",
-    description: "",
-    seller: "",
-    whatsapp: "",
-    location: "",
-    department: "",
-    level: "",
-    matric: "",
-  });
+  const [form, setForm] = useState(EMPTY_FORM);
+
+  // Notes glide to their new place when the filter, search or sort changes.
+  const showListings = useCallback((next: Listing[]) => {
+    const before = shown.current.map((l) => l.id).join();
+    const changed = before !== "" && before !== next.map((l) => l.id).join();
+    shown.current = next;
+    const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+    if (changed && !reduced && doc.startViewTransition) {
+      doc.startViewTransition(() => flushSync(() => setListings(next)));
+    } else {
+      setListings(next);
+    }
+  }, [reduced]);
 
   const load = useCallback(async () => {
     try {
@@ -143,7 +184,8 @@ export default function App() {
       ]);
       setApiState(health.status === "ok" ? "online" : "offline");
       setCategories(cats.categories);
-      setListings(data.listings);
+      if (!search && !category && !maxPrice && sort === "new") setFeatured(data.listings);
+      showListings(data.listings);
       setRequests(reqs.requests);
       setError("");
     } catch {
@@ -154,19 +196,39 @@ export default function App() {
         "Can't reach the backend yet. On Render's free tier it sleeps when idle, so give it a few seconds and retry.",
       );
     }
-  }, [search, category, sort, maxPrice]);
+  }, [search, category, sort, maxPrice, showListings]);
 
   useEffect(() => {
     const t = setTimeout(load, 250);
     return () => clearTimeout(t);
   }, [load]);
 
-  const totalInterest = listings.reduce((sum, l) => sum + l.interest, 0);
-  const [verb, setVerb] = useState(0);
+  // Notes drop in one by one on the first load only.
   useEffect(() => {
-    const id = setInterval(() => setVerb((v) => (v + 1) % VERBS.length), 2200);
+    if (apiState !== "online" || settled) return;
+    const id = setTimeout(() => setSettled(true), 1400);
+    return () => clearTimeout(id);
+  }, [apiState, settled]);
+
+  useEffect(() => {
+    if (slip && !slipRef.current?.open) slipRef.current?.showModal();
+  }, [slip]);
+
+  // Hero: cycle only through verbs that have a gig on the board.
+  const pairs = VERBS.flatMap((v) => {
+    const listing = featured.find((l) => l.category === v.category);
+    return listing ? [{ ...v, listing }] : [];
+  });
+  const [turn, setTurn] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [hovering, setHovering] = useState(false);
+  const current = pairs.length ? pairs[turn % pairs.length] : null;
+  useEffect(() => {
+    if (route !== "home" || paused || hovering || reduced || pairs.length < 2) return;
+    const id = setInterval(() => setTurn((t) => t + 1), 3600);
     return () => clearInterval(id);
-  }, []);
+  }, [route, paused, hovering, reduced, pairs.length]);
+
   useEffect(() => {
     if (!notice) return;
     const id = setTimeout(() => setNotice(""), 4500);
@@ -177,9 +239,9 @@ export default function App() {
     const id = setTimeout(() => setError(""), 6000);
     return () => clearTimeout(id);
   }, [error, apiState]);
-  const listingCount = useCountUp(listings.length);
-  const categoryCount = useCountUp(categories.length);
-  const interestCount = useCountUp(totalInterest);
+  const scrollToId = (id: string) =>
+    setTimeout(() =>
+      document.getElementById(id)?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" }), 60);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -193,14 +255,17 @@ export default function App() {
       } else {
         const created = await api.create({ ...form, price: Number(form.price) });
         if (created.manageToken) saveToken(created.id, created.manageToken);
-        setNotice("Your gig is live on the board. This browser can edit or delete it anytime.");
+        setPinnedId(created.id);
+        setNotice("Pinned. Your gig is live on the board. This browser can edit or delete it anytime.");
       }
-      setForm({ title: "", category: "Design", price: "", description: "", seller: "", whatsapp: "", location: "", department: "", level: "", matric: "" });
+      setForm(EMPTY_FORM);
       setShowForm(false);
       setSearch("");
       setCategory("");
+      setMaxPrice("");
       setSort("new");
       await load();
+      scrollToId("notes");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not post that gig.");
     } finally {
@@ -210,28 +275,31 @@ export default function App() {
 
   async function contact(listing: Listing) {
     setNotice("");
-    // Open the tab synchronously inside the tap, or Safari blocks it as a
-    // popup once the network call resolves. Then navigate it.
-    const tab = window.open("", "_blank");
+    const first = !asked.includes(listing.id);
+    if (first) setTearingId(listing.id);
     try {
-      const result = await api.contact(listing.id);
-      setListings((ls) =>
-        ls.map((l) => (l.id === listing.id ? { ...l, interest: result.interest } : l)),
-      );
-      if (tab) tab.location.href = result.whatsappUrl;
-      else window.location.href = result.whatsappUrl;
-      // The handshake code is born at chat time and saved in this browser.
-      // After the job, the buyer hands it to the seller to confirm.
-      try {
-        const hs = await api.handshake(listing.id);
-        localStorage.setItem("hb-handshakes", JSON.stringify({ ...storedCodes(), [listing.id]: hs.code }));
-        setHandshake({ listingId: listing.id, code: hs.code, status: hs.status });
-      } catch { /* chat still worked; code can be made later via Job done */ }
+      const [result] = await Promise.all([api.contact(listing.id), wait(first && !reduced ? 480 : 0)]);
+      const update = (ls: Listing[]) =>
+        ls.map((l) => (l.id === listing.id ? { ...l, interest: result.interest } : l));
+      shown.current = update(shown.current);
+      setListings(update);
+      if (first) {
+        setAsked((ids) => [...ids, listing.id]);
+        try { localStorage.setItem("hb-asked", JSON.stringify([...asked, listing.id])); } catch { /* just not remembered */ }
+      }
+      setHandshake(null);
+      // WhatsApp opens from a real link on the slip, so no popup to block,
+      // and the buyer sees the handshake code before leaving the page.
+      setSlip({ title: `${listing.title}, ${naira(listing.price)}`, who: listing.seller, whatsappUrl: result.whatsappUrl, listing });
+      await openHandshake(listing);
     } catch {
-      tab?.close();
       setError("Could not reach the seller right now. Try again in a moment.");
+    } finally {
+      setTearingId("");
     }
   }
+
+  const closeSlip = () => slipRef.current?.close();
 
   async function copyEditLink(listing: Listing) {
     const token = manageTokens()[listing.id];
@@ -246,14 +314,12 @@ export default function App() {
   }
 
   async function contactRequest(request: GigRequest) {
-    const tab = window.open("", "_blank");
     try {
       const result = await api.requestContact(request.id);
       setRequests((rs) => rs.map((r) => (r.id === request.id ? { ...r, responses: result.responses } : r)));
-      if (tab) tab.location.href = result.whatsappUrl;
-      else window.location.href = result.whatsappUrl;
+      setHandshake(null);
+      setSlip({ title: `${request.title}, budget ${naira(request.budget)}`, who: request.buyer, whatsappUrl: result.whatsappUrl });
     } catch {
-      tab?.close();
       setError("Could not reach them right now. Try again in a moment.");
     }
   }
@@ -268,7 +334,7 @@ export default function App() {
         hours: Number(requestForm.hours),
       });
       if (created.manageToken) saveToken(created.id, created.manageToken);
-      setRequestForm({ title: "", category: "Hair & Beauty", budget: "", buyer: "", whatsapp: "", hours: "48" });
+      setRequestForm(EMPTY_NEED);
       setShowRequestForm(false);
       setNotice("Your request is live. Sellers can now tap to chat you.");
       await load();
@@ -288,12 +354,12 @@ export default function App() {
       department: listing.department ?? "", level: listing.level ?? "", matric: "",
     });
     setShowForm(true);
-    requestAnimationFrame(() =>
-      document.getElementById("post")?.scrollIntoView({ behavior: "smooth" }));
+    scrollToId("post");
     setNotice("Editing your gig. Re-enter your WhatsApp number to save.");
   }
 
-  async function startHandshake(listing: Listing) {
+  /** Reuse this browser's code for the gig if it is still valid, else make one. */
+  async function openHandshake(listing: Listing) {
     const stored = storedCodes()[listing.id];
     if (stored) {
       try {
@@ -307,24 +373,31 @@ export default function App() {
       localStorage.setItem("hb-handshakes", JSON.stringify({ ...storedCodes(), [listing.id]: result.code }));
       setHandshake({ listingId: listing.id, code: result.code, status: result.status });
     } catch {
-      setError("Could not create a handshake code right now.");
+      setHandshake({ listingId: listing.id, code: "", status: "failed" });
     }
+  }
+
+  async function startHandshake(listing: Listing) {
+    setHandshake(null);
+    setSlip({ title: `${listing.title}, ${naira(listing.price)}`, who: listing.seller, whatsappUrl: "", listing });
+    await openHandshake(listing);
   }
 
   async function checkHandshake() {
     if (!handshake) return;
+    setSlipNote("");
     try {
       const result = await api.handshakeStatus(handshake.code);
       setHandshake({ ...handshake, status: result.status });
-      if (result.status === "pending") setNotice("Not confirmed yet. Give the seller the code to enter.");
+      if (result.status === "pending") setSlipNote("Not confirmed yet. Give the seller the code to enter.");
     } catch {
-      setError("Could not check that code.");
+      setSlipNote("Could not check that code. Try again in a moment.");
     }
   }
 
   async function confirmHandshake(listing: Listing) {
     try {
-      const result = await api.confirmHandshake(listing.id, confirmCode.trim());
+      const result = await api.confirmHandshake(listing.id, confirmCode.trim(), manageTokens()[listing.id]);
       setConfirmCode("");
       setNotice(`Handshake confirmed. ${result.completedJobs} job${result.completedJobs === 1 ? "" : "s"} completed on your badge.`);
       await load();
@@ -337,12 +410,12 @@ export default function App() {
     if (!handshake) return;
     try {
       await api.review(listing.id, handshake.code, reviewForm.rating, reviewForm.text);
-      setHandshake(null);
+      closeSlip();
       setReviewForm({ rating: 5, text: "" });
       setNotice("Review posted. Thanks for keeping the board honest.");
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not post that review.");
+      setSlipNote(err instanceof Error ? err.message : "Could not post that review.");
     }
   }
 
@@ -379,7 +452,8 @@ export default function App() {
       const token = manageTokens()[listing.id];
       if (token) await api.remove(listing.id, token);
       else await api.remove(listing.id, adminKey, true);
-      setListings((ls) => ls.filter((l) => l.id !== listing.id));
+      showListings(shown.current.filter((l) => l.id !== listing.id));
+      setFeatured((ls) => ls.filter((l) => l.id !== listing.id));
       setNotice("Listing removed.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not remove that listing.");
@@ -398,7 +472,8 @@ export default function App() {
       params.delete("manage");
       params.delete("token");
       const query = params.toString();
-      window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}#board`);
+      window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}#/board`);
+      setRoute("board");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -410,14 +485,12 @@ export default function App() {
   // Deep link: ?gig=<id> scrolls to and highlights that listing.
   useEffect(() => {
     const gig = new URLSearchParams(window.location.search).get("gig");
-    if (!gig || listings.length === 0) return;
+    if (!gig || listings.length === 0 || linkedGigDone.current) return;
     if (route !== "board") { goBoard(); return; }
     const el = document.getElementById(`gig-${gig}`);
     if (el) {
-      setHighlightId(gig);
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-      const t = setTimeout(() => setHighlightId(""), 3500);
-      return () => clearTimeout(t);
+      linkedGigDone.current = true;
+      showGig(gig);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listings, route]);
@@ -437,628 +510,534 @@ export default function App() {
     }
   }
 
+  /** Go to one note on the board and light it up for a moment. */
+  function showGig(id: string) {
+    setTab("gigs");
+    if (route !== "board") goBoard();
+    setHighlightId(id);
+    setTimeout(() =>
+      document.getElementById(`gig-${id}`)?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" }), 80);
+    setTimeout(() => setHighlightId(""), 3500);
+  }
+
   const openPost = () => {
+    if (category && !editingId) setForm((f) => ({ ...f, category }));
     setTab("gigs");
     setShowForm(true);
     if (route !== "board") goBoard();
-    setTimeout(() =>
-      document.getElementById("post")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+    scrollToId("post");
   };
 
+  const closeForm = () => {
+    setShowForm(false);
+    if (editingId) {
+      setEditingId("");
+      setForm(EMPTY_FORM);
+    }
+  };
+
+  const field = (name: keyof typeof EMPTY_FORM) => ({
+    value: form[name],
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
+      setForm({ ...form, [name]: e.target.value }),
+  });
+  const needField = (name: keyof typeof EMPTY_NEED) => ({
+    value: requestForm[name],
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+      setRequestForm({ ...requestForm, [name]: e.target.value }),
+  });
+  const tokens = manageTokens();
+  const offlineBoard = apiState === "offline" && listings.length === 0;
+
   return (
-    <div className="page">
+    <>
       <nav className="nav">
-        <a className="logo" href="#/">Hustle<span>Board</span></a>
-        <div className="nav-links">
-          <a href="#/" className={route === "home" ? "active" : ""}>Home</a>
-          <a href="#/board" className={route === "board" ? "active" : ""}>The board</a>
+        <div className="wrap nav-row">
+          <a className="logo" href="#/" aria-label="HustleBoard, home"><Logo /></a>
+          <div className="nav-links">
+            <a href="#/" aria-current={route === "home" ? "page" : undefined}>Home</a>
+            <a href="#/board" aria-current={route === "board" ? "page" : undefined}>The board</a>
+          </div>
+          <div className={`api-pill ${apiState}`}>
+            <span className="dot" />
+            {apiState === "online"
+              ? "Backend connected"
+              : apiState === "checking"
+                ? "Checking backend..."
+                : "Backend unreachable"}
+          </div>
+          <button className="primary nav-cta" onClick={openPost}>Post your gig</button>
         </div>
-        <div className={`api-pill ${apiState}`}>
-          <span className="dot" />
-          {apiState === "online"
-            ? "Backend connected"
-            : apiState === "checking"
-              ? "Checking backend..."
-              : "Backend unreachable"}
-        </div>
-        <button className="primary nav-cta" onClick={openPost}>Post your gig</button>
       </nav>
 
       {route === "home" && (
-      <>
-      <header className="hero">
-        <p className="eyebrow">ACU campus gigs and services</p>
-        <h1>
-          Find a student<br />
-          who can <span key={verb} className="verb">{VERBS[verb]}</span>.
-        </h1>
-        <p className="hero-sub">
-          The campus noticeboard, rebuilt for your phone. Students post what
-          they offer with honest naira prices. You browse, tap, and chat on
-          WhatsApp. No middleman, no commission.
-        </p>
-        <div className="hero-ctas">
-          <a className="primary big cta-link" href="#/board">Browse the board</a>
-          <button className="big ghost" onClick={openPost}>Post your gig</button>
-        </div>
-        <p className="hero-note">Numbers stay hidden until a buyer taps chat.</p>
-      </header>
-
-      <div className="marquee" aria-hidden="true">
-        <div className="marquee-track">
-          {[0, 1].map((copy) => (
-            <span key={copy} className="marquee-set">
-              {(categories.length ? categories : ["Design", "Tutoring", "Hair & Beauty", "Repairs"]).map((c) => (
-                <span key={c} className="marquee-item">{c} <i>✦</i></span>
-              ))}
-            </span>
-          ))}
-        </div>
-      </div>
-
-      <section className="stats">
-        <div>
-          <strong>{listingCount}</strong>
-          <span>live listings</span>
-        </div>
-        <div>
-          <strong>{categoryCount}</strong>
-          <span>categories</span>
-        </div>
-        <div>
-          <strong>{interestCount}</strong>
-          <span>people asked</span>
-        </div>
-      </section>
-
-      <section className="how" id="how">
-        <h2>How it works</h2>
-        <div className="steps">
-          <article>
-            <span className="step-no">01</span>
-            <h3>Post or browse</h3>
-            <p>Sellers put up a gig with a price in naira. Buyers search the board by skill, category or budget.</p>
-          </article>
-          <article>
-            <span className="step-no">02</span>
-            <h3>Chat on WhatsApp</h3>
-            <p>Tap Chat and the seller's number is revealed only to you. Agree the details directly, student to student.</p>
-          </article>
-          <article>
-            <span className="step-no">03</span>
-            <h3>Meet and pay</h3>
-            <p>Meet in a public place on campus and pay after delivery where possible. HustleBoard never holds your money.</p>
-          </article>
-        </div>
-      </section>
-
-      <section className="featured">
-        <div className="board-head">
-          <h2>Fresh on the board</h2>
-          <p>Real gigs from students around campus, newest first.</p>
-        </div>
-        {listings.length === 0 ? (
-          <div className="card empty">
-            <strong>The board is open.</strong>
-            <p>Be the first name students see. Post your gig in under a minute.</p>
-            <button className="primary" onClick={openPost}>Post the first gig</button>
-          </div>
-        ) : (
-          <>
-            <main className="grid">
-              {listings.slice(0, 3).map((l) => (
-                <article key={l.id} className="card listing" data-cat={l.category}>
-                  <div className="listing-top">
-                    <span className="tag">{l.category}</span>
-                    {l.completedJobs > 0 && <span className="badge">✓ {l.completedJobs} done</span>}
-                  </div>
-                  <h3>{l.title}</h3>
-                  <p className="price">{naira(l.price)}</p>
-                  <p className="meta">{l.seller}{l.department ? ` · ${l.department}` : ""}{l.level ? `, ${l.level} level` : ""}{l.location ? ` · ${l.location}` : ""}</p>
-                </article>
-              ))}
-            </main>
-            <div className="featured-cta">
-              <a className="primary big cta-link" href="#/board">See all gigs</a>
+        <>
+          <header className="hero wrap">
+            <div>
+              <h1>
+                Find a student<br />
+                who can{" "}
+                <span className="verb-line">
+                  <span key={current?.verb ?? "do it"} className="verb">{current?.verb ?? "do it"}</span>.
+                </span>
+              </h1>
+              <p className="hero-sub">
+                The ACU noticeboard, rebuilt for your phone. Honest naira prices,
+                straight to WhatsApp. No middleman, no commission.
+              </p>
+              <div className="hero-ctas">
+                <a className="primary cta-link" href="#/board">Browse the board</a>
+                <button className="ghost" onClick={openPost}>Post your gig</button>
+              </div>
             </div>
-          </>
-        )}
-      </section>
-      </>
+            <div
+              className="hero-note"
+              onMouseEnter={() => setHovering(true)}
+              onMouseLeave={() => setHovering(false)}
+            >
+              {current ? (
+                <>
+                  <button
+                    key={current.category}
+                    className="note hanging"
+                    data-cat={current.category}
+                    onClick={() => showGig(current.listing.id)}
+                  >
+                    <NoteFace listing={current.listing}>
+                      <span className="see-more">See this gig</span>
+                    </NoteFace>
+                  </button>
+                  {!reduced && pairs.length > 1 && (
+                    <button className="pause" onClick={() => setPaused((p) => !p)}>
+                      {paused ? "Play" : "Pause"}
+                    </button>
+                  )}
+                </>
+              ) : (
+                <Mark state={apiState === "checking" ? "gripping" : "locked"} size={220} />
+              )}
+            </div>
+          </header>
+
+          <section className="board">
+            <div className="wrap">
+              <div className="board-head">
+                <div>
+                  <h2>Fresh on the board</h2>
+                  <p>Real gigs from students around campus, newest first.</p>
+                </div>
+                {featured.length > 0 && <a className="sun cta-link" href="#/board">See all gigs</a>}
+              </div>
+              <div className={`notes featured${settled ? "" : " first-load"}`}>
+                {apiState === "checking" && <Waking />}
+                {offlineBoard && <Offline onRetry={load} />}
+                {featured.slice(0, 3).map((l, i) => (
+                  <button
+                    key={l.id}
+                    className="note"
+                    data-cat={l.category}
+                    style={noteStyle(l.id, i)}
+                    onClick={() => showGig(l.id)}
+                  >
+                    <NoteFace listing={l}><span className="see-more">See this gig</span></NoteFace>
+                  </button>
+                ))}
+                {apiState === "online" && featured.length === 0 && (
+                  <button className="empty" onClick={openPost}>
+                    <strong>The board is open</strong>
+                    <span>Be the first name students see. Pin your gig in under a minute.</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section className="how wrap" id="how">
+            <h2>How it works</h2>
+            <div className="steps">
+              <article>
+                <Mark state="open" size={84} />
+                <h3>Post or browse</h3>
+                <p>Sellers pin a gig with a price in naira. Buyers search by skill, category or budget.</p>
+              </article>
+              <article>
+                <Mark state="near" size={84} />
+                <h3>Chat on WhatsApp</h3>
+                <p>Tear off a slip to get the seller's WhatsApp and your own 4-digit handshake code.</p>
+              </article>
+              <article>
+                <Mark state="locked" size={84} />
+                <h3>Meet, pay, shake on it</h3>
+                <p>Meet in public and pay after delivery where possible. Give the seller your code, then leave a verified review.</p>
+              </article>
+            </div>
+          </section>
+        </>
       )}
 
       {route === "board" && (
-      <section className="board">
-        <div className="board-head">
-          <h2>The board</h2>
-          <p>Live gigs from students around campus. Every listing here is real, posted by a student you can chat with.</p>
-        </div>
-      <div className="toolbar">
-        <button className="primary big" onClick={() => setShowForm((s) => !s)}>
-          {showForm ? "Close form" : "Post your gig"}
-        </button>
-      </div>
-      <p className="safety">
-        Meet in a public place on campus. Pay after delivery where possible.
-        HustleBoard does not hold money.
-      </p>
-
-      {showForm && (
-        <form className="card form" id="post" onSubmit={onSubmit}>
-          <h2>Post your gig</h2>
-          <div className="form-grid">
-            <label>
-              What do you offer?
-              <input
-                required
-                maxLength={90}
-                placeholder="e.g. Logo and flyer design"
-                value={form.title}
-                onChange={(e) => setForm({ ...form, title: e.target.value })}
-              />
-            </label>
-            <label>
-              Category
-              <select
-                value={form.category}
-                onChange={(e) => setForm({ ...form, category: e.target.value })}
-              >
-                {categories.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Price in naira
-              <input
-                required
-                type="number"
-                min={1}
-                placeholder="5000"
-                value={form.price}
-                onChange={(e) => setForm({ ...form, price: e.target.value })}
-              />
-            </label>
-            <label>
-              Your name
-              <input
-                required
-                placeholder="e.g. Ade, 300 level CSC"
-                value={form.seller}
-                onChange={(e) => setForm({ ...form, seller: e.target.value })}
-              />
-            </label>
-            <label>
-              WhatsApp number
-              <input
-                required
-                placeholder="0803 123 4567"
-                value={form.whatsapp}
-                onChange={(e) => setForm({ ...form, whatsapp: e.target.value })}
-              />
-            </label>
-            <label>
-              Location on campus
-              <input
-                placeholder="e.g. Hostel area, school gate"
-                value={form.location}
-                onChange={(e) => setForm({ ...form, location: e.target.value })}
-              />
-            </label>
-            <label>
-              Department (optional)
-              <input
-                placeholder="e.g. Computer Science"
-                value={form.department}
-                onChange={(e) => setForm({ ...form, department: e.target.value })}
-              />
-            </label>
-            <label>
-              Level (optional)
-              <select value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value })}>
-                <option value="">Prefer not to say</option>
-                {["100", "200", "300", "400", "500", "600"].map((l) => (
-                  <option key={l} value={l}>{l} level</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Matric number (optional, private)
-              <input
-                placeholder="Never shown publicly"
-                value={form.matric}
-                onChange={(e) => setForm({ ...form, matric: e.target.value })}
-              />
-            </label>
-            <label className="wide">
-              Description
-              <textarea
-                required
-                maxLength={400}
-                rows={3}
-                placeholder="What exactly do you do, how fast, and what should buyers know?"
-                value={form.description}
-                onChange={(e) => setForm({ ...form, description: e.target.value })}
-              />
-            </label>
-          </div>
-          <p className="hint">
-            Your number stays hidden until a buyer taps Chat. Your matric
-            number is never displayed, it only supports an identity-checked
-            badge after the admin sees your student ID privately.
-          </p>
-          <button className="primary" disabled={saving}>
-            {saving ? "Posting..." : "Put it on the board"}
-          </button>
-        </form>
-      )}
-
-      <div className="tabs" role="tablist">
-        <button className={tab === "gigs" ? "tab active" : "tab"} onClick={() => setTab("gigs")}>
-          Gigs on offer
-        </button>
-        <button className={tab === "needs" ? "tab active" : "tab"} onClick={() => setTab("needs")}>
-          I need... {requests.length > 0 && <span className="tab-count">{requests.length}</span>}
-        </button>
-      </div>
-
-      {tab === "gigs" && (
-      <>
-      <section className="filters">
-        <input
-          className="search"
-          placeholder="Search braids, logo, tutoring... try: braids under 8k"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <div className="chips">
-          <span className="filter-label">Max price</span>
-          {[["", "Any"], ["3000", "₦3k"], ["5000", "₦5k"], ["10000", "₦10k"], ["20000", "₦20k"]].map(([value, label]) => (
-            <button key={label} className={maxPrice === value ? "chip active" : "chip"} onClick={() => setMaxPrice(value)}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="chips">
-          <button className={!category ? "chip active" : "chip"} onClick={() => setCategory("")}>
-            All
-          </button>
-          {categories.map((c) => (
-            <button
-              key={c}
-              className={category === c ? "chip active" : "chip"}
-              onClick={() => setCategory(category === c ? "" : c)}
-            >
-              {c}
-            </button>
-          ))}
-        </div>
-        <div className="chips">
-          {[
-            ["new", "Newest"],
-            ["price-asc", "Price: low to high"],
-            ["price-desc", "Price: high to low"],
-          ].map(([value, label]) => (
-            <button
-              key={value}
-              className={sort === value ? "chip active" : "chip"}
-              onClick={() => setSort(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {notice && (
-        <div className="toast success" role="status">
-          <span className="toast-icon">✓</span>
-          <span>{notice}</span>
-          <button className="toast-close" aria-label="Dismiss" onClick={() => setNotice("")}>×</button>
-        </div>
-      )}
-      {error && (
-        <div className="toast error-toast" role="alert">
-          <span className="toast-icon">!</span>
-          <span>{error}</span>
-          <button className="toast-retry" onClick={load}>Retry</button>
-          <button className="toast-close" aria-label="Dismiss" onClick={() => setError("")}>×</button>
-        </div>
-      )}
-
-      <main className="grid">
-        {apiState === "checking" && listings.length === 0 &&
-          [0, 1, 2].map((i) => (
-            <div key={i} className="card skeleton" style={{ animationDelay: `${i * 120}ms` }} aria-hidden="true">
-              <div className="sk sk-tag" />
-              <div className="sk sk-title" />
-              <div className="sk sk-price" />
-              <div className="sk sk-line" />
-              <div className="sk sk-line short" />
-              <div className="sk sk-btn" />
-            </div>
-          ))}
-        {listings.map((l, i) => (
-          <article
-            key={l.id}
-            id={`gig-${l.id}`}
-            className={highlightId === l.id ? "card listing highlighted" : "card listing"}
-            data-cat={l.category}
-            style={{ animationDelay: `${Math.min(i, 8) * 60}ms` }}
-          >
-            <div className="listing-top">
-              <span className="tag">{l.category}</span>
-              {l.completedJobs > 0 && (
-                <span className="badge">✓ {l.completedJobs} job{l.completedJobs === 1 ? "" : "s"} done</span>
-              )}
-            </div>
-            <h3>{l.title}</h3>
-            <p className="price">{naira(l.price)}</p>
-            {(() => {
-              const peers = listings.filter((x) => x.category === l.category).map((x) => x.price).sort((a, b) => a - b);
-              if (peers.length < 3) return null;
-              const lo = peers[Math.floor(peers.length * 0.25)];
-              const hi = peers[Math.min(peers.length - 1, Math.floor(peers.length * 0.75))];
-              return <p className="fair">Usual range for {l.category}: {naira(lo)} to {naira(hi)}</p>;
-            })()}
-            {l.rating !== null && (
-              <p className="rating">★ {l.rating} · {l.reviewCount} verified review{l.reviewCount === 1 ? "" : "s"}</p>
-            )}
-            <p>{l.description}</p>
-            <p className="meta">
-              {l.seller}
-              {l.department ? ` · ${l.department}` : ""}
-              {l.level ? `, ${l.level} level` : ""}
-              {l.location ? ` · ${l.location}` : ""} ·{" "}
-              <span key={l.interest} className="asked">{l.interest} asked</span>
-            </p>
-            {(l.identityVerified || l.matricOnFile) && (
-              <p className="trust">
-                {l.identityVerified ? "🛡 Identity checked" : "Matric on file"}
-              </p>
-            )}
-            <div className="actions">
-              <button className="primary" onClick={() => contact(l)}>
-                Chat on WhatsApp
-              </button>
-              <button className="quiet" onClick={() => share(l)}>
-                Share
-              </button>
-              <button className="quiet" onClick={() => downloadFlyer(l, `${window.location.origin}${window.location.pathname}`)}>
-                Status flyer
-              </button>
-              <button className="quiet" onClick={() => startHandshake(l)}>
-                Job done
-              </button>
-              {manageTokens()[l.id] && (
-                <>
-                  <button className="quiet" onClick={() => startEdit(l)}>Edit</button>
-                  <button className="quiet" onClick={() => copyEditLink(l)}>Copy edit link</button>
-                  <button className="danger" onClick={() => remove(l)}>Delete</button>
-                </>
-              )}
-              <button
-                className="quiet"
-                onClick={() => {
-                  setReportingId(reportingId === l.id ? "" : l.id);
-                  setReportReason("");
-                }}
-              >
-                Report
-              </button>
-              {showAdmin && adminKey && (
-                <button className="danger" onClick={() => remove(l)}>
-                  Remove
+        <section className="board">
+          <div className="wrap">
+            <div className="board-head">
+              <div>
+                <h1 className="board-title">The board</h1>
+                <p>Every note here is real, pinned by a student you can chat with. Meet in public, pay after delivery where possible.</p>
+              </div>
+              {tab === "gigs" ? (
+                <button className="sun" onClick={() => (showForm ? closeForm() : openPost())}>
+                  {showForm ? "Close form" : "Post your gig"}
+                </button>
+              ) : (
+                <button className="sun" onClick={() => setShowRequestForm((v) => !v)}>
+                  {showRequestForm ? "Close form" : "Post what you need"}
                 </button>
               )}
             </div>
-            {handshake?.listingId === l.id && (
-              <div className="handshake-box">
-                {handshake.status === "pending" && (
-                  <>
-                    <p className="report-title">Give {l.seller} this code</p>
-                    <p className="handshake-code">{handshake.code}</p>
-                    <p>Saved in this browser. When the job is done, give it to the seller to enter. Then you can review.</p>
-                    <button className="primary" onClick={checkHandshake}>They entered it, check</button>
-                  </>
-                )}
-                {handshake.status === "confirmed" && (
-                  <>
-                    <p className="report-title">Handshake confirmed. Rate {l.seller}</p>
-                    <div className="chips">
-                      {[1, 2, 3, 4, 5].map((n) => (
-                        <button key={n} className={reviewForm.rating === n ? "chip active" : "chip"}
-                          onClick={() => setReviewForm({ ...reviewForm, rating: n })}>
-                          {"★".repeat(n)}
-                        </button>
-                      ))}
-                    </div>
-                    <textarea rows={2} maxLength={280} placeholder="How was the work?"
-                      value={reviewForm.text}
-                      onChange={(e) => setReviewForm({ ...reviewForm, text: e.target.value })} />
-                    <button className="primary" onClick={() => submitReview(l)}>Post verified review</button>
-                  </>
-                )}
-              </div>
-            )}
-            {manageTokens()[l.id] && (
-              <div className="confirm-row">
-                <input inputMode="numeric" maxLength={4} placeholder="Buyer code"
-                  value={confirmCode} onChange={(e) => setConfirmCode(e.target.value)} />
-                <button className="quiet" onClick={() => confirmHandshake(l)}>Confirm job done</button>
-              </div>
-            )}
-            {l.reviews.length > 0 && (
-              <ul className="reviews">
-                {l.reviews.slice(0, 3).map((r, i) => (
-                  <li key={i}>{"★".repeat(r.rating)} {r.text}</li>
-                ))}
-              </ul>
-            )}
-            {reportingId === l.id && (
-              <div className="report-box">
-                <p className="report-title">What did {l.seller} do?</p>
-                <div className="chips">
-                  {["Scam or fraud", "Asked for payment, then vanished", "Fake price", "Did not show up", "Harassment", "Other"].map(
-                    (chip) => (
-                      <button
-                        key={chip}
-                        type="button"
-                        className={reportReason === chip ? "chip active" : "chip"}
-                        onClick={() => setReportReason(chip)}
-                      >
-                        {chip}
-                      </button>
-                    ),
-                  )}
-                </div>
-                <textarea
-                  rows={3}
-                  maxLength={300}
-                  placeholder="Write what happened. The admin reads this before deciding."
-                  value={reportReason}
-                  onChange={(e) => setReportReason(e.target.value)}
-                />
-                <div className="actions">
-                  <button className="danger solid" disabled={sendingReport} onClick={() => report(l)}>
-                    {sendingReport ? "Sending..." : "Send report"}
-                  </button>
-                  <button className="quiet" onClick={() => setReportingId("")}>
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            )}
-          </article>
-        ))}
-        {!error && apiState !== "checking" && listings.length === 0 && (
-          <div className="card empty">
-            <strong>The board is open.</strong>
-            <p>No gigs here yet. Post yours and be the first name students see.</p>
-            <button className="primary" onClick={openPost}>Post the first gig</button>
-          </div>
-        )}
-      </main>
-      </>
-      )}
 
-      {tab === "needs" && (
-        <section className="needs">
-          <div className="toolbar">
-            <button className="primary big" onClick={() => setShowRequestForm((v) => !v)}>
-              {showRequestForm ? "Close form" : "Post what you need"}
-            </button>
-          </div>
-          {showRequestForm && (
-            <form className="card form" onSubmit={submitRequest}>
-              <h2>I need...</h2>
-              <div className="form-grid">
-                <label>
-                  What do you need?
-                  <input required maxLength={90} placeholder="e.g. Need braids by Friday"
-                    value={requestForm.title}
-                    onChange={(e) => setRequestForm({ ...requestForm, title: e.target.value })} />
-                </label>
-                <label>
-                  Category
-                  <select value={requestForm.category}
-                    onChange={(e) => setRequestForm({ ...requestForm, category: e.target.value })}>
-                    {categories.map((c) => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                </label>
-                <label>
-                  Budget in naira
-                  <input required type="number" min={1} placeholder="7000"
-                    value={requestForm.budget}
-                    onChange={(e) => setRequestForm({ ...requestForm, budget: e.target.value })} />
-                </label>
-                <label>
-                  Needed within
-                  <select value={requestForm.hours}
-                    onChange={(e) => setRequestForm({ ...requestForm, hours: e.target.value })}>
-                    <option value="6">6 hours</option>
-                    <option value="24">24 hours</option>
-                    <option value="48">2 days</option>
-                    <option value="168">1 week</option>
-                  </select>
-                </label>
-                <label>
-                  Your name
-                  <input required placeholder="e.g. Ada, 200 level"
-                    value={requestForm.buyer}
-                    onChange={(e) => setRequestForm({ ...requestForm, buyer: e.target.value })} />
-                </label>
-                <label>
-                  WhatsApp number
-                  <input required placeholder="0803 123 4567"
-                    value={requestForm.whatsapp}
-                    onChange={(e) => setRequestForm({ ...requestForm, whatsapp: e.target.value })} />
-                </label>
-              </div>
-              <p className="hint">Your number stays hidden until a seller taps to chat.</p>
-              <button className="primary" disabled={saving}>{saving ? "Posting..." : "Put it on the board"}</button>
-            </form>
-          )}
-          <main className="grid">
-            {requests.map((r, i) => {
-              const urgent = new Date(r.deadline).getTime() - Date.now() < 24 * 3600_000;
-              return (
-                <article key={r.id} className="card listing" data-cat={r.category}
-                  style={{ animationDelay: `${Math.min(i, 8) * 60}ms` }}>
-                  <div className="listing-top">
-                    <span className="tag">{r.category}</span>
-                    {urgent && <span className="urgent">Urgent · {timeLeft(r.deadline)}</span>}
+            <div className="tabs">
+              <button aria-pressed={tab === "gigs"} onClick={() => setTab("gigs")}>Gigs on offer</button>
+              <button aria-pressed={tab === "needs"} onClick={() => setTab("needs")}>
+                I need...{requests.length > 0 && <span className="tab-count">{requests.length}</span>}
+              </button>
+            </div>
+
+            {tab === "gigs" && showForm && (
+              <div className="post-area" id="post">
+                <form className="form" onSubmit={onSubmit}>
+                  <h2>{editingId ? "Edit your note" : "Write your note"}</h2>
+                  <div className="form-grid">
+                    <label>
+                      What do you offer?
+                      <input required maxLength={90} placeholder="e.g. Logo and flyer design" {...field("title")} />
+                    </label>
+                    <label>
+                      Category
+                      <select {...field("category")}>
+                        {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                    </label>
+                    <label>
+                      Price in naira
+                      <input required type="number" inputMode="numeric" min={1} placeholder="5000" {...field("price")} />
+                    </label>
+                    <label>
+                      Your name
+                      <input required placeholder="e.g. Ade" {...field("seller")} />
+                    </label>
+                    <label>
+                      WhatsApp number
+                      <input required type="tel" placeholder="0803 123 4567" {...field("whatsapp")} />
+                    </label>
+                    <label>
+                      Location on campus
+                      <input placeholder="e.g. Hostel area, school gate" {...field("location")} />
+                    </label>
+                    <label>
+                      Department (optional)
+                      <input placeholder="e.g. Computer Science" {...field("department")} />
+                    </label>
+                    <label>
+                      Level (optional)
+                      <select {...field("level")}>
+                        <option value="">Prefer not to say</option>
+                        {["100", "200", "300", "400", "500", "600"].map((l) => (
+                          <option key={l} value={l}>{l} level</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="wide">
+                      Description
+                      <textarea
+                        required
+                        maxLength={400}
+                        rows={3}
+                        placeholder="What exactly do you do, how fast, and what should buyers know?"
+                        {...field("description")}
+                      />
+                    </label>
+                    <label className="wide">
+                      Matric number (optional, private)
+                      <input placeholder="Never shown publicly" {...field("matric")} />
+                    </label>
                   </div>
-                  <h3>{r.title}</h3>
-                  <p className="price">Budget {naira(r.budget)}</p>
-                  <p className="meta">{r.buyer} · {timeLeft(r.deadline)} · {r.responses} responded</p>
-                  <div className="actions">
-                    <button className="primary" onClick={() => contactRequest(r)}>I can do it, chat</button>
-                    {manageTokens()[r.id] && (
-                      <button className="danger" onClick={async () => {
-                        await api.removeRequest(r.id, manageTokens()[r.id]);
-                        setNotice("Request removed.");
-                        await load();
-                      }}>Delete</button>
-                    )}
+                  <p className="hint">
+                    Your number stays hidden until a buyer taps Chat. Your matric
+                    number is never displayed, it only supports an identity-checked
+                    badge after the admin sees your student ID privately.
+                  </p>
+                  <button className="primary" disabled={saving}>
+                    {saving ? "Saving..." : editingId ? "Save changes" : "Pin it to the board"}
+                  </button>
+                </form>
+                <div className="preview" aria-hidden="true">
+                  <div className="note" data-cat={form.category}>
+                    <NoteFace
+                      listing={{
+                        title: form.title || "Your gig title",
+                        category: form.category,
+                        price: Number(form.price) || 0,
+                        description: form.description || "Your description shows here as you type.",
+                        seller: form.seller || "Your name",
+                        location: form.location,
+                        department: form.department,
+                        level: form.level,
+                      }}
+                    />
                   </div>
-                </article>
-              );
-            })}
-            {requests.length === 0 && (
-              <div className="card empty">
-                <strong>Nothing needed right now.</strong>
-                <p>Need braids, a repair, a tutor? Post it and sellers come to you.</p>
+                </div>
               </div>
             )}
-          </main>
+
+            {tab === "gigs" && (
+              <>
+                <div className="filters">
+                  <div className="filter-row">
+                    <input
+                      className="search"
+                      type="search"
+                      aria-label="Search gigs"
+                      placeholder="Try: braids under 8k"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
+                    <select aria-label="Maximum price" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)}>
+                      <option value="">Any price</option>
+                      <option value="3000">Up to ₦3k</option>
+                      <option value="5000">Up to ₦5k</option>
+                      <option value="10000">Up to ₦10k</option>
+                      <option value="20000">Up to ₦20k</option>
+                    </select>
+                    <select aria-label="Sort gigs" value={sort} onChange={(e) => setSort(e.target.value)}>
+                      <option value="new">Newest</option>
+                      <option value="price-asc">Price: low to high</option>
+                      <option value="price-desc">Price: high to low</option>
+                    </select>
+                  </div>
+                  <div className="chips scroller">
+                    {["", ...categories].map((c) => (
+                      <button
+                        key={c || "all"}
+                        className={category === c ? "chip active" : "chip"}
+                        aria-pressed={category === c}
+                        onClick={() => setCategory(category === c ? "" : c)}
+                      >
+                        {c || "All"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <main className={`notes${settled ? "" : " first-load"}`} id="notes">
+                  {apiState === "checking" && <Waking />}
+                  {offlineBoard && <Offline onRetry={load} />}
+                  {listings.map((l, i) => (
+                    <Note
+                      key={l.id}
+                      listing={l}
+                      index={i}
+                      fair={fairRange(listings, l.category)}
+                      asked={asked.includes(l.id)}
+                      tearing={tearingId === l.id}
+                      justPinned={pinnedId === l.id}
+                      highlighted={highlightId === l.id}
+                      reporting={reportingId === l.id}
+                      onChat={() => contact(l)}
+                    >
+                      <div className="note-links">
+                        <button onClick={() => share(l)}>Share</button>
+                        <button onClick={() => downloadFlyer(l, `${window.location.origin}${window.location.pathname}`)}>
+                          Status flyer
+                        </button>
+                        <button onClick={() => startHandshake(l)}>Job done</button>
+                        <button
+                          aria-expanded={reportingId === l.id}
+                          onClick={() => {
+                            setReportingId(reportingId === l.id ? "" : l.id);
+                            setReportReason("");
+                          }}
+                        >
+                          Report
+                        </button>
+                      </div>
+
+                      {tokens[l.id] && (
+                        <div className="owner-box">
+                          <strong>Your gig</strong>
+                          <div className="confirm-row">
+                            <input
+                              inputMode="numeric"
+                              maxLength={4}
+                              aria-label="Buyer's 4-digit code"
+                              placeholder="Buyer code"
+                              value={confirmCode}
+                              onChange={(e) => setConfirmCode(e.target.value)}
+                            />
+                            <button className="primary" onClick={() => confirmHandshake(l)}>Confirm job</button>
+                          </div>
+                          <div className="note-links">
+                            <button onClick={() => startEdit(l)}>Edit</button>
+                            <button onClick={() => copyEditLink(l)}>Copy edit link</button>
+                            <button className="danger" onClick={() => remove(l)}>Delete</button>
+                          </div>
+                        </div>
+                      )}
+
+                      {showAdmin && adminKey && !tokens[l.id] && (
+                        <button className="danger" onClick={() => remove(l)}>Remove</button>
+                      )}
+
+                      {l.reviews.length > 0 && (
+                        <ul className="reviews">
+                          {l.reviews.slice(0, 3).map((r, n) => (
+                            <li key={n}><Stars n={r.rating} /> {r.text}</li>
+                          ))}
+                        </ul>
+                      )}
+
+                      {reportingId === l.id && (
+                        <div className="report-box">
+                          <p className="report-title">What did {l.seller} do?</p>
+                          <div className="chips">
+                            {REPORT_REASONS.map((chip) => (
+                              <button
+                                key={chip}
+                                type="button"
+                                className={reportReason === chip ? "chip active" : "chip"}
+                                onClick={() => setReportReason(chip)}
+                              >
+                                {chip}
+                              </button>
+                            ))}
+                          </div>
+                          <textarea
+                            rows={3}
+                            maxLength={300}
+                            aria-label="What happened"
+                            placeholder="Write what happened. The admin reads this before deciding."
+                            value={reportReason}
+                            onChange={(e) => setReportReason(e.target.value)}
+                          />
+                          <div className="actions">
+                            <button className="danger solid" disabled={sendingReport} onClick={() => report(l)}>
+                              {sendingReport ? "Sending..." : "Send report"}
+                            </button>
+                            <button onClick={() => setReportingId("")}>Cancel</button>
+                          </div>
+                        </div>
+                      )}
+                    </Note>
+                  ))}
+                  {apiState === "online" && listings.length === 0 && (
+                    <button className="empty" onClick={openPost}>
+                      <strong>Nothing pinned here yet</strong>
+                      <span>Post yours and be the first name students see.</span>
+                    </button>
+                  )}
+                </main>
+              </>
+            )}
+
+            {tab === "needs" && (
+              <>
+                {showRequestForm && (
+                  <form className="form need-form" onSubmit={submitRequest}>
+                    <h2>I need...</h2>
+                    <div className="form-grid">
+                      <label>
+                        What do you need?
+                        <input required maxLength={90} placeholder="e.g. Braids by Friday" {...needField("title")} />
+                      </label>
+                      <label>
+                        Category
+                        <select {...needField("category")}>
+                          {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                      </label>
+                      <label>
+                        Budget in naira
+                        <input required type="number" inputMode="numeric" min={1} placeholder="7000" {...needField("budget")} />
+                      </label>
+                      <label>
+                        Needed within
+                        <select {...needField("hours")}>
+                          <option value="6">6 hours</option>
+                          <option value="24">24 hours</option>
+                          <option value="48">2 days</option>
+                          <option value="168">1 week</option>
+                        </select>
+                      </label>
+                      <label>
+                        Your name
+                        <input required placeholder="e.g. Ada, 200 level" {...needField("buyer")} />
+                      </label>
+                      <label>
+                        WhatsApp number
+                        <input required type="tel" placeholder="0803 123 4567" {...needField("whatsapp")} />
+                      </label>
+                    </div>
+                    <p className="hint">Your number stays hidden until a seller taps to chat.</p>
+                    <button className="primary" disabled={saving}>{saving ? "Posting..." : "Pin it to the board"}</button>
+                  </form>
+                )}
+                <main className="notes needs">
+                  {requests.map((r, i) => {
+                    const urgent = new Date(r.deadline).getTime() - Date.now() < 24 * 3600_000;
+                    return (
+                      <article key={r.id} className="note" data-cat={r.category} style={noteStyle(r.id, i)}>
+                        <span className="pin" aria-hidden="true" />
+                        <span className="note-top">
+                          <span className="tag">{r.category}</span>
+                          <span className={urgent ? "stamp urgent" : "stamp"}>{urgent ? "Urgent, " : ""}{timeLeft(r.deadline)}</span>
+                        </span>
+                        <strong className="note-title">{r.title}</strong>
+                        <span className="price">{naira(r.budget)} budget</span>
+                        <span className="meta">{r.buyer} · {r.responses} responded</span>
+                        {tokens[r.id] && (
+                          <div className="note-links">
+                            <button className="danger" onClick={async () => {
+                              try {
+                                await api.removeRequest(r.id, tokens[r.id]);
+                                setNotice("Request removed.");
+                                await load();
+                              } catch {
+                                setError("Could not remove that request. Try again in a moment.");
+                              }
+                            }}>Delete</button>
+                          </div>
+                        )}
+                        <div className="tear">
+                          <button className="tab" onClick={() => contactRequest(r)}>I can do it, chat</button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                  {apiState === "online" && requests.length === 0 && !showRequestForm && (
+                    <button className="empty" onClick={() => setShowRequestForm(true)}>
+                      <strong>Nothing needed right now</strong>
+                      <span>Need braids, a repair, a tutor? Post it and sellers come to you.</span>
+                    </button>
+                  )}
+                </main>
+              </>
+            )}
+          </div>
         </section>
-      )}
-      </section>
       )}
 
       <footer>
-        <p>
-          Frontend on Vercel · Backend in Docker on Render · CORS allows this
-          frontend only
-        </p>
-        <button className="quiet small" onClick={() => setShowAdmin((s) => !s)}>
-          Admin
-        </button>
+        <p>Frontend on Vercel · Backend in Docker on Render · CORS allows this frontend only</p>
+        <button className="quiet" onClick={() => setShowAdmin((s) => !s)}>Admin</button>
         {showAdmin && (
           <>
             <input
               className="admin-input"
               type="password"
+              aria-label="Admin key"
               placeholder="Admin key"
               value={adminKey}
               onChange={(e) => setAdminKey(e.target.value)}
             />
-            {adminKey && (
-              <button className="quiet small" onClick={loadReports}>
-                View reports
-              </button>
-            )}
+            {adminKey && <button className="quiet" onClick={loadReports}>View reports</button>}
             {adminKey && listings.length > 0 && (
               <div className="admin-reports">
                 {listings.map((l) => (
@@ -1067,7 +1046,7 @@ export default function App() {
                     {l.matricOnFile ? " · matric on file" : " · no matric"}
                     {l.identityVerified ? " · identity checked" : ""}
                     <div>
-                      <button className="quiet small" onClick={async () => {
+                      <button className="quiet" onClick={async () => {
                         try {
                           await api.adminVerify(l.id, adminKey, !l.identityVerified);
                           setNotice(l.identityVerified ? "Identity badge removed." : "Identity checked badge added.");
@@ -1103,6 +1082,121 @@ export default function App() {
           </>
         )}
       </footer>
+
+      {route === "board" && tab === "gigs" && !showForm && !reportingId && (
+        <button className="floating-post" onClick={openPost}>Post your gig</button>
+      )}
+
+      {/* Feedback lives outside the pages, so it shows wherever the action happened. */}
+      {notice && (
+        <div className="toast" role="status">
+          <span>{notice}</span>
+          <button aria-label="Dismiss" onClick={() => setNotice("")}>×</button>
+        </div>
+      )}
+      {error && !offlineBoard && (
+        <div className="toast error-toast" role="alert">
+          <span>{error}</span>
+          {apiState === "offline" && <button onClick={load}>Retry</button>}
+          <button aria-label="Dismiss" onClick={() => setError("")}>×</button>
+        </div>
+      )}
+
+      <dialog
+        ref={slipRef}
+        className="slip"
+        aria-labelledby="slip-title"
+        onClose={() => { setSlip(null); setHandshake(null); setSlipNote(""); }}
+        onClick={(e) => e.target === e.currentTarget && closeSlip()}
+      >
+        {slip && (
+          <div className="slip-body">
+            <div className="slip-head">
+              <Mark state={slip.listing && !handshake ? "gripping" : "enter"} size={56} />
+              <div>
+                <h2 id="slip-title">
+                  {handshake?.status === "confirmed"
+                    ? `Rate ${slip.who}`
+                    : slip.whatsappUrl ? "You've got the slip" : "Job done?"}
+                </h2>
+                <p>{slip.title}<br />{slip.who}</p>
+              </div>
+            </div>
+
+            {slip.whatsappUrl && (
+              <>
+                <p className="slip-safety">Meet in a public place on campus. Pay after delivery where possible.</p>
+                <a className="primary cta-link" href={slip.whatsappUrl} target="_blank" rel="noreferrer">Open WhatsApp</a>
+              </>
+            )}
+
+            {slip.listing && !handshake && <p>Getting your handshake code...</p>}
+            {handshake?.status === "pending" && (
+              <div className="code-box">
+                <p>Your handshake code</p>
+                <p className="code" aria-label={handshake.code.split("").join(" ")}>
+                  {handshake.code.split("").map((d, i) => <span key={i}>{d}</span>)}
+                </p>
+                <p>Saved in this browser. Give it to {slip.who} only when the job is done, then you can review.</p>
+                {!slip.whatsappUrl && <button className="primary" onClick={checkHandshake}>They entered it, check</button>}
+              </div>
+            )}
+            {handshake?.status === "confirmed" && slip.listing && (
+              <div className="code-box">
+                <div className="chips">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <button
+                      key={n}
+                      className={reviewForm.rating === n ? "chip active" : "chip"}
+                      aria-pressed={reviewForm.rating === n}
+                      aria-label={`${n} star${n === 1 ? "" : "s"}`}
+                      onClick={() => setReviewForm({ ...reviewForm, rating: n })}
+                    >
+                      {n} ★
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  rows={2}
+                  maxLength={280}
+                  aria-label="Your review"
+                  placeholder="How was the work?"
+                  value={reviewForm.text}
+                  onChange={(e) => setReviewForm({ ...reviewForm, text: e.target.value })}
+                />
+                <button className="primary" onClick={() => submitReview(slip.listing!)}>Post verified review</button>
+              </div>
+            )}
+            {handshake?.status === "reviewed" && <p>You've already reviewed this job. Thanks for keeping the board honest.</p>}
+            {handshake?.status === "failed" && (
+              <p>Couldn't get your handshake code right now. Tap Job done on the note later to get it.</p>
+            )}
+            {slipNote && <p className="slip-safety" role="status">{slipNote}</p>}
+            <button className="quiet" onClick={closeSlip}>Close</button>
+          </div>
+        )}
+      </dialog>
+    </>
+  );
+}
+
+function Waking() {
+  return (
+    <div className="waking" role="status">
+      <Mark state="gripping" size={96} />
+      <strong>Waking the board</strong>
+      <p>The server naps when it's quiet, so the first load can take up to a minute.</p>
+    </div>
+  );
+}
+
+function Offline({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="waking" role="alert">
+      <Mark state="open" size={96} />
+      <strong>Can't reach the board yet</strong>
+      <p>The free server sleeps when idle. Give it a few seconds, then try again.</p>
+      <button className="sun" onClick={onRetry}>Retry</button>
     </div>
   );
 }
