@@ -554,3 +554,15 @@ footer .footer-tag { margin-left: 0; text-align: left; }
   .nav-links a[href="#/"] { display: none; }
 }
 .my-stats strong { color: #14201a !important; }
+
+/* Seller dashboard */
+.dash-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.dash-head h2 { margin: 0; }
+.dash-head p { margin: 2px 0; color: #cfe0d4; }
+.dash-avatar { width: 64px; height: 64px; border-radius: 50%; border: 3px solid var(--sun, #ffc629); }
+.dash-post { margin-left: auto; }
+.my-stats { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 720px) { .my-stats { grid-template-columns: repeat(2, 1fr); } .dash-post { margin-left: 0; } }
+.dash-note { color: var(--ink); text-align: left; }
+.dash-note h3 { margin: 8px 0 4px; }
+.dash-reviews { margin-top: 36px; background: #fffdf6; color: var(--ink); border-radius: 18px; padding: 22px; }

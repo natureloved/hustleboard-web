@@ -1166,21 +1166,40 @@ export default function App() {
       {route === "me" && (
         <section className="board">
           <div className="wrap">
-            <div className="board-head reveal">
-              <h2>My gigs</h2>
-              <p>{user ? `Signed in as ${user.email}. Gigs attached to your account, with your badges and reviews.` : "Sign in with Google to see gigs attached to your account."}</p>
-            </div>
-            {user && (() => {
+            {!user ? (
+              <div className="card empty">
+                <strong>Seller dashboard</strong>
+                <p>Sign in with Google to manage your gigs, badges and reviews.</p>
+                <button className="primary" onClick={() => setShowSignInPrompt(true)}>Sign in</button>
+              </div>
+            ) : (() => {
               const pool = [...featured, ...listings].filter((l, i, a) => a.findIndex((x) => x.id === l.id) === i);
               const mine = pool.filter((l) => myIds.includes(l.id));
               const jobs = mine.reduce((sum, l) => sum + l.completedJobs, 0);
               const asked = mine.reduce((sum, l) => sum + l.interest, 0);
+              const allReviews = mine.flatMap((l) => l.reviews.map((r) => ({ ...r, gig: l.title })));
+              const rating = allReviews.length
+                ? Math.round((allReviews.reduce((sum, r) => sum + r.rating, 0) / allReviews.length) * 10) / 10
+                : null;
               return (
                 <>
+                  <div className="dash-head reveal">
+                    {user.picture && <img src={user.picture} alt="" className="dash-avatar" />}
+                    <div>
+                      <h2>{user.name}</h2>
+                      <p>{user.email}</p>
+                      <p className="dash-sub">
+                        {mine[0]?.department ? `${mine[0].department} · ${mine[0].level} level` : "Seller on HustleBoard"}
+                        {mine.some((l) => l.identityVerified) ? " · Identity checked" : ""}
+                      </p>
+                    </div>
+                    <button className="primary dash-post" onClick={openPost}>Post a gig</button>
+                  </div>
                   <div className="my-stats reveal">
                     <div><strong>{mine.length}</strong><span>gigs live</span></div>
                     <div><strong>{jobs}</strong><span>jobs done</span></div>
                     <div><strong>{asked}</strong><span>people asked</span></div>
+                    <div><strong>{rating ?? "-"}</strong><span>rating ({allReviews.length})</span></div>
                   </div>
                   {mine.length === 0 ? (
                     <div className="card empty">
@@ -1191,21 +1210,39 @@ export default function App() {
                   ) : (
                     <main className="notes">
                       {mine.map((l) => (
-                        <article key={l.id} className="card listing" data-cat={l.category}>
-                          <div className="listing-top">
-                            <span className="tag">{l.category}</span>
-                            {l.completedJobs > 0 && <span className="badge">✓ {l.completedJobs} done</span>}
-                          </div>
+                        <article key={l.id} className="note dash-note" data-cat={l.category}>
+                          <span className="tag">{l.category}</span>
                           <h3>{l.title}</h3>
                           <p className="price">{naira(l.price)}</p>
-                          <p className="meta">{l.interest > 0 ? `${l.interest} asked` : "New gig"}{l.rating !== null ? ` · ★ ${l.rating} (${l.reviewCount})` : ""}</p>
+                          <p className="meta">
+                            {l.completedJobs > 0 ? `✓ ${l.completedJobs} done` : "No jobs yet"}
+                            {l.interest > 0 ? ` · ${l.interest} asked` : ""}
+                            {l.rating !== null ? ` · ★ ${l.rating} (${l.reviewCount})` : ""}
+                          </p>
+                          <div className="confirm-row">
+                            <input inputMode="numeric" maxLength={4} aria-label="Buyer's 4-digit code" placeholder="Buyer code" value={confirmCode} onChange={(e) => setConfirmCode(e.target.value)} />
+                            <button className="primary" onClick={() => confirmHandshake(l)}>Confirm job</button>
+                          </div>
                           <div className="note-links">
-                            <button onClick={() => showGig(l.id)}>View and manage</button>
+                            <button onClick={() => startEdit(l)}>Edit</button>
                             <button onClick={() => share(l)}>Share</button>
+                            <button onClick={() => downloadFlyer(l, `${window.location.origin}${window.location.pathname}`)}>Status flyer</button>
+                            <button onClick={() => showGig(l.id)}>View</button>
+                            <button className="danger" onClick={() => remove(l)}>Delete</button>
                           </div>
                         </article>
                       ))}
                     </main>
+                  )}
+                  {allReviews.length > 0 && (
+                    <div className="dash-reviews reveal">
+                      <h3>Your reviews</h3>
+                      <ul className="reviews">
+                        {allReviews.slice(0, 10).map((r, n) => (
+                          <li key={n}><Stars n={r.rating} /> {r.text} <span className="meta">on {r.gig}</span></li>
+                        ))}
+                      </ul>
+                    </div>
                   )}
                 </>
               );
