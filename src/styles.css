@@ -325,3 +325,7 @@ h1{line-height:1.05}
 @media (min-width: 761px) {
   #grid .n { transform: none !important; }
 }
+
+/* Mobile too: notes stay on the board everywhere */
+#grid .n { transform: none !important; }
+.hero { position: relative; }
