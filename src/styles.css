@@ -307,3 +307,8 @@ h1{line-height:1.05}
 .wordmark { font-size: 21px; font-weight: 800; letter-spacing: -0.02em; color: inherit; white-space: nowrap; }
 .wordmark b { color: #0f7a3d; }
 @media (max-width: 420px) { .wordmark { font-size: 18px; } }
+
+/* Calm cuts: wow once, quiet after */
+.a1,.a2,.a3,.a4,.a5,.a6,.a7,.a8,.a9 { animation-iteration-count: 2; }
+@media (max-width: 760px) { nav.top .snd { display: none; } }
+.marquee-track { animation-duration: 52s; }
