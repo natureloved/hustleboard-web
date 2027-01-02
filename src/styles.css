@@ -312,3 +312,11 @@ h1{line-height:1.05}
 .a1,.a2,.a3,.a4,.a5,.a6,.a7,.a8,.a9 { animation-iteration-count: 2; }
 @media (max-width: 760px) { nav.top .snd { display: none; } }
 .marquee-track { animation-duration: 52s; }
+
+/* Desktop calm: hero does not stick under the board, notes smaller */
+@media (min-width: 761px) {
+  .hero { position: relative; height: auto; min-height: 92svh; }
+  #grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 44px 30px; max-width: 1080px; margin-inline: auto; }
+  .n { min-height: 260px; }
+  #board { padding: 110px 0 130px; }
+}
