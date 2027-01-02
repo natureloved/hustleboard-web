@@ -329,3 +329,9 @@ h1{line-height:1.05}
 /* Mobile too: notes stay on the board everywhere */
 #grid .n { transform: none !important; }
 .hero { position: relative; }
+
+/* Mobile: tighten hero, no blank stretch */
+@media (max-width: 760px) {
+  .hero { height: auto !important; min-height: 0 !important; padding: 96px 18px 36px !important; gap: 16px; }
+  #board { padding: 64px 0 110px; }
+}
