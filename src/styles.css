@@ -320,3 +320,8 @@ h1{line-height:1.05}
   .n { min-height: 260px; }
   #board { padding: 110px 0 130px; }
 }
+
+/* Desktop: notes stay on the board, no floating around the hero */
+@media (min-width: 761px) {
+  #grid .n { transform: none !important; }
+}
